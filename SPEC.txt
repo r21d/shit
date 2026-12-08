@@ -1,0 +1,51 @@
+Shorthand Implicative Text (SHIT / `$#!¤`) v6.9 — Normative Specification
+=========================================================================
+
+Copyright (c) 2026 r21d.
+
+---
+
+Part I: Core Wire (v6.9)
+------------------------
+
+1. DELIMITER ALPHABET
+| Glyph | Code Point | UTF-8 | Role |
+| :--- | :--- | :--- | :--- |
+| $ | U+0024 | 0x24 | Directive root ($<var>[#<ctx>...]#!<val>¤) |
+| # | U+0023 | 0x23 | Column separator; leading # count = 0-indexed tree depth |
+| ! | U+0021 | 0x21 | #! value binder, @<BYTES>! nest prefix, ¤! optional inline close |
+| ¤ | U+00A4 | 0xC2 0xA4 | Sole row delimiter / logical newline (binary alias: 0x1E) |
+| · | U+00B7 | 0xC2 0xB7 | Visible space replacement (zero raw ASCII spaces) |
+
+- Zero ~ anywhere. Zero \ escapes.
+- Inert Newlines: Physical \r (0x0D) and \n (0x0A) DO NOTHING and are stripped/ignored by the core parser before tokenization.
+
+2. FORMAL ABNF GRAMMAR
+    stream      = *( directive / row ) [ close-mark ]
+    directive   = "$" var *( "#" ctx ) "#!" val row-sep
+    row         = *leading-hash cell *( "#" cell ) row-sep
+    leading-hash = "#"
+    row-sep     = %xC2.A4 / %x1E          ; '¤' (UTF-8) or ASCII RS (0x1E)
+    close-mark  = "!"                     ; optional '¤!' hard-close in prose
+    nest-prefix = "@" 1*DIGIT "!"         ; exact UTF-8 byte count of nested payload
+- Optional wire-length frame header: $<PATH>#<UTF8_BYTES>!<PAYLOAD>¤ (single ¤ terminator; no trailing ¤¤).
+
+3. SINGLE-PASS ESCAPE TABLE (`%` FIRST ON ENCODE, `%` LAST ON DECODE)
+% -> %25 | ' ' -> · | · -> %B7 | # -> %23 | ¤ -> %A4 | $ -> %24 | ! -> %21 | \r -> %0D | \n -> %0A | \t -> %09 | 0x1E -> %1E
+- Literal @ is unescaped except a cell starting with @<digits>! escapes its leading @ as %40.
+
+4. ZERO-CLOSING-TAG `#`-COLUMN DEPTH STACK
+- 0 leading # = depth 0 (root); d leading # = depth d.
+- O(N) decode via monotonic stack: while len(stack) > depth: stack.pop().
+
+5. `@<UTF8_BYTES>!` NESTING
+- @<N>! strictly counts canonical UTF-8 bytes of the embedded frame (never nesting depth), enabling O(1) slice jumps.
+
+---
+
+Part II: Interchange Profiles
+-----------------------------
+
+1. JSON ($shit#codec#json#!1.0¤): <PATH>#<TYPE>:<VAL> with 1-char type tags s: string, n: number, b: bool (1/0), 0: null, o: empty object, a: empty array; path grammar $, .key, [idx].
+2. XML ($shit#codec#xml#!1.0¤): Dual-frame $SYM (interned tag/attr strings) + $TREE ({# * depth}<tagId>#<k=v|...>#<text>#<tail>) preserving full mixed content and attributes bijectively.
+3. Reserved Action/Call ($RPC/...): TBA (deferred to future revision).
