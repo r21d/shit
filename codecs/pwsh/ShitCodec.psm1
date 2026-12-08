@@ -636,7 +636,7 @@ function Invoke-XmlEscapeAttr { param([AllowEmptyString()][string]$Text); return
 function ConvertTo-ShitXml {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$XmlText, [bool]$IncludeHeader = $true, [switch]$UseRecordSeparator)
-    $n = $XmlText.Length; $pos = if ($XmlText.StartsWith([string][char]0xFEFF)) { 1 } else { 0 }
+    $n = $XmlText.Length; $pos = if ($XmlText.Length -gt 0 -and $XmlText[0] -eq [char]0xFEFF) { 1 } else { 0 }
     $roots = [System.Collections.Generic.List[object]]::new(); $stack = [System.Collections.Generic.List[object]]::new()
     $add = { param($nd); if ($stack.Count -gt 0) { $stack[$stack.Count - 1].Children.Add($nd) } else { $roots.Add($nd) } }
     while ($pos -lt $n) {
@@ -744,7 +744,7 @@ function Find-OpaqueEndInternal {
     if ($DeclaredBytes -ge 0 -and $DeclaredBytes -le $afterB.Length) {
         try {
             $pStr = $script:StrictUtf8.GetString($afterB, 0, $DeclaredBytes)
-            if ((-not $pStr.StartsWith('$')) -or $pStr.EndsWith($script:RowSepStr) -or $pStr.EndsWith($script:RowSepRsStr)) {
+            if ((-not $pStr.StartsWith('$', [System.StringComparison]::Ordinal)) -or $pStr.EndsWith($script:RowSepStr, [System.StringComparison]::Ordinal) -or $pStr.EndsWith($script:RowSepRsStr, [System.StringComparison]::Ordinal)) {
                 $rem = $afterB.Length - $DeclaredBytes
                 if ($rem -eq 0 -or $afterB[$DeclaredBytes] -eq 0x23 -or $afterB[$DeclaredBytes] -eq 0x1E -or ($rem -ge 2 -and $afterB[$DeclaredBytes] -eq 0xC2 -and $afterB[$DeclaredBytes + 1] -eq 0xA4)) { return ($BangIdx + 1 + $pStr.Length) }
             }
@@ -754,7 +754,7 @@ function Find-OpaqueEndInternal {
         $ei = $BangIdx + 1 + $DeclaredBytes
         if ($ei -eq $Text.Length -or $Text[$ei] -eq '#' -or $Text[$ei] -eq $script:RowSepChar -or $Text[$ei] -eq $script:RowSepRsChar) { return $ei }
     }
-    if ($after.StartsWith('$')) {
+    if ($after.StartsWith('$', [System.StringComparison]::Ordinal)) {
         for ($i = 0; $i -lt $after.Length; $i++) {
             if ($after[$i] -eq $script:RowSepChar -or $after[$i] -eq $script:RowSepRsChar) {
                 if (($i + 1) -eq $after.Length -or $after[$i + 1] -eq '#' -or $after[$i + 1] -eq $script:RowSepChar -or $after[$i + 1] -eq $script:RowSepRsChar) { return ($BangIdx + 1 + $i + 1) }
@@ -810,7 +810,7 @@ function Repair-ShitBoundary {
         }
         $cl = $ex
     }
-    $hc = $cl.EndsWith($script:RowSepStr + '!') -or $cl.EndsWith($script:RowSepRsStr + '!')
+    $hc = $cl.EndsWith($script:RowSepStr + '!', [System.StringComparison]::Ordinal) -or $cl.EndsWith($script:RowSepRsStr + '!', [System.StringComparison]::Ordinal)
     $core = if ($hc) { $cl.Substring(0, $cl.Length - 1) } else { $cl }
     $m = ([regex]::new('\$shit#wire#bytes#![0-9]+(?:\u00a4|\x1e)')).Match($core)
     $reb = if ($m.Success) {

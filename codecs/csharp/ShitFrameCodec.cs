@@ -547,7 +547,7 @@ public static class ShitFrameCodec
 
     public static string XmlToShit(string xml, bool includeHeader = true, bool useRs = false)
     {
-        int n = xml.Length, pos = xml.StartsWith("\ufeff") ? 1 : 0;
+        int n = xml.Length, pos = xml.Length > 0 && xml[0] == '\ufeff' ? 1 : 0;
         var roots = new List<XNode>(); var stack = new List<XNode>();
         void Add(XNode nd) { if (stack.Count > 0) stack[^1].Ch.Add(nd); else roots.Add(nd); }
         while (pos < n)

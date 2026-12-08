@@ -1,0 +1,70 @@
+{
+  "$schema": "https://r21d.com/schemas/shit-storm-vectors-v6.9.json",
+  "version": "6.9",
+  "profile": "storm",
+  "license": "Apache-2.0",
+  "vectors": [
+    {
+      "id": "storm_cold_handshake_sym",
+      "description": "Cold AOT handshake with $sym binding, hello, and cap manifest",
+      "wire": "$shit#ver#!6.9\u00a4$shit#codec#storm#!6.9\u00a4$sym#0#!fs.read\u00a4$sym#1#!fs.list\u00a4$sym#2#!tab.query\u00a4$sym#3#!echo\u00a4hello#shitserver-cs#6.9#stream#sub#cancel\u00a4cap#tool#0#fs.read#path\u00a4cap#tool#1#fs.list#dir\u00a4cap#tool#2#tab.query#file#col#val\u00a4cap#tool#3#echo#args\u00a4",
+      "expected_symbols": {
+        "0": "fs.read",
+        "1": "fs.list",
+        "2": "tab.query",
+        "3": "echo"
+      }
+    },
+    {
+      "id": "storm_warm_call_at37_nested_json",
+      "description": "SPEC.txt Section 12.5(b): Warm JIT call with @37! nested SHIT JSON payload",
+      "wire": "call#r1#0#@37!o:\u00a4#path#s:src/main.cs\u00a4#line#n:42\u00a4\u00a4",
+      "expected_verb": "call",
+      "expected_req_id": "r1",
+      "expected_target": "0",
+      "expected_opaque_bytes": 37,
+      "expected_json": {
+        "path": "src/main.cs",
+        "line": 42
+      }
+    },
+    {
+      "id": "storm_async_chunk_prog_ok_hard_closed",
+      "description": "SPEC.txt Section 12.5(c): Async chunk + prog + inline hard-closed ok\u00a4! stream",
+      "wire": "chunk#r1#0#using\u00b7R21D.Shit;\u00a4prog#r1#1#2#compiling\u00a4chunk#r1#1#var\u00b7ok\u00b7=\u00b7true;\u00a4ok#r1#done\u00a4!",
+      "expected_closed_inline": true,
+      "expected_rows": 4
+    },
+    {
+      "id": "storm_strict_18byte_wire_reply",
+      "description": "SPEC.txt Section 12.5(d): Strict 18-byte $shit#wire#bytes#!18\u00a4ok#r1#status=200\u00a4 reply",
+      "wire": "$shit#ver#!6.9\u00a4$shit#codec#storm#!6.9\u00a4$shit#wire#bytes#!18\u00a4ok#r1#status=200\u00a4",
+      "expected_body_bytes": 18,
+      "expected_verb": "ok",
+      "expected_req_id": "r1"
+    },
+    {
+      "id": "storm_cancel_err_sub_unsub_ev_ping_pong",
+      "description": "Multiplexed control verbs: ping/pong, sub/ev/unsub, cancel/err",
+      "wire": "ping#t1\u00a4pong#t1\u00a4sub#s1#fs.watch\u00a4ev#s1#0#changed\u00a4unsub#s1\u00a4cancel#r9\u00a4err#r9#CANCELLED#request\u00b7cancelled\u00a4",
+      "expected_verbs": ["ping", "pong", "sub", "ev", "unsub", "cancel", "err"]
+    },
+    {
+      "id": "mcp_jsonrpc_equivalence",
+      "description": "Bidirectional MCP JSON-RPC 2.0 <-> SHITSTORM v6.9 mapping equivalence",
+      "mcp_request": {
+        "jsonrpc": "2.0",
+        "id": 7,
+        "method": "tools/call",
+        "params": {
+          "name": "fs.read",
+          "arguments": {
+            "path": "src/main.cs",
+            "line": 42
+          }
+        }
+      },
+      "shit_wire": "call#7#0#@37!o:\u00a4#path#s:src/main.cs\u00a4#line#n:42\u00a4\u00a4"
+    }
+  ]
+}

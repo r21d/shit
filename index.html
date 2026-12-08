@@ -4,9 +4,17 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SHIT v6.9 Protocol Workbench</title>
-<meta name="description" content="Interactive wire codec, parser, JSON/XML bijective converter, and specification explorer for Shorthand Implicative Text (SHIT / $#!¤) v6.9.">
-<meta property="og:title" content="SHIT v6.9 Protocol Workbench">
-<meta property="og:description" content="Interactive wire codec, parser, JSON/XML bijective converter, and specification explorer for Shorthand Implicative Text (SHIT / $#!¤) v6.9.">
+<meta name="description" content="SHIT v6.9 ($#!¤) inline wire workbench: JSON, XML, tabular Excel/CSV, hex bytes, and SHITSTORM. Apache-2.0, author r21d.">
+<link rel="canonical" href="https://shit.r21d.com/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://shit.r21d.com/">
+<meta property="og:title" content="SHIT v6.9 — Shorthand Implicative Text ($#!¤)">
+<meta property="og:description" content="Single-line wire format, bijective with JSON and XML, zero-ORM .shit tables, and a SHITSTORM server. Copyright (c) 2026 r21d, Apache-2.0.">
+<meta property="og:site_name" content="shit.r21d.com">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="SHIT v6.9 — Shorthand Implicative Text ($#!¤)">
+<meta name="twitter:description" content="Single-line wire format, bijective with JSON and XML, zero-ORM .shit tables, and a SHITSTORM server. Copyright (c) 2026 r21d, Apache-2.0.">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"SoftwareSourceCode","name":"Shorthand Implicative Text (SHIT / $#!¤) v6.9","description":"Inline wire format, bijective with JSON and XML, with a tabular profile and SHITSTORM.","codeRepository":"https://github.com/r21d/shit","url":"https://shit.r21d.com/","programmingLanguage":["PowerShell","Go","JavaScript"],"runtimePlatform":"PowerShell 5.1+","license":"https://www.apache.org/licenses/LICENSE-2.0","isAccessibleForFree":true,"copyrightNotice":"Copyright (c) 2026 r21d","author":{"@type":"Person","name":"r21d"}},{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Why does PowerShell break on multiline pastes, and how does single-line inline SHIT fix it?","acceptedAnswer":{"@type":"Answer","text":"PowerShell, consoles, and chat boxes rewrap multiline pastes and inject raw CR or LF, which splits JSON strings and knocks XML and MCP braces out of balance. Canonical SHIT v6.9 is one physical line. U+00A4 (or the 0x1E alias) is the only logical newline. Parsers strip raw CR and LF before tokenization, so a wrapped paste is the same document. A real newline that belongs to the data is written as %0A or %0D."}},{"@type":"Question","name":"What is $#!¤ (Shorthand Implicative Text), and how does it replace JSON, XML, and MCP?","acceptedAnswer":{"@type":"Answer","text":"$#!¤ is Shorthand Implicative Text v6.9: four sigils ($ # ! ¤), a visible space (·, U+00B7), single-pass %XX escapes, and exact UTF-8 nests written @<UTF8_BYTES>!. The json and xml profiles are bijective with JSON and XML. The storm profile ($shit#codec#storm#!6.9¤) covers tool calls, streaming chunks, cancel, and ping on one line, which is the MCP-shaped job without fences, repeated keys, or brace matching. Tilde is not a delimiter and backslash is not an escape."}},{"@type":"Question","name":"How do you use .shit tabular files ($shit#codec#tab#!6.9¤) as a zero-ORM Excel/CSV database?","acceptedAnswer":{"@type":"Answer","text":"A tab profile stream starts with $shit#ver#!6.9¤$shit#codec#tab#!6.9¤. The first data row is the column header and every later row is one record of that width. In this profile a leading # is an empty first cell, not tree depth. Open the Table / Excel-DB tab, edit cells, filter, and sort. Import or export .shit, .csv, and Excel .tsv. The text file is the database; there is no ORM and no binary workbook."}}]}]}</script>
 <script type="application/x-shit" id="shit-bootstrap">$shit#ver#!6.9¤$shit#name#!Shorthand·Implicative·Text¤$shit#boot#!1¤$shit#delim#row#!%A4¤$shit#delim#alias#!0x1E¤$shit#delim#spc#!%B7¤$shit#delim#nest#!@BYTES%21¤$shit#delim#close#!%A4%21¤$shit#rule#nl#!inert¤$shit#rule#inline#!preferred¤$shit#rule#depth#!leading·%23¤$shit#rule#esc#!%25,%23,%A4,%24,%21,%B7,%0A,%0D,%09,%1E,%40¤$shit#ai#!no·fences#no·prose#reply·inline·shit·only#ack=ok¤!</script>
 <style>
   :root {
@@ -118,7 +126,8 @@
   .seed-wire {
     font-family: var(--mono);
     font-size: 12.5px;
-    word-break: break-all;
+    white-space: nowrap;
+    overflow-x: auto;
     color: var(--text);
     background: #090b0f;
     border: 1px solid var(--border);
@@ -287,6 +296,103 @@
     font-size: 12.5px;
     font-family: var(--mono);
   }
+
+  [hidden] { display: none !important; }
+  .byte-badge {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--ok);
+    border: 1px solid rgba(104, 211, 145, 0.45);
+    border-radius: 999px;
+    padding: 2px 8px;
+    white-space: nowrap;
+  }
+  .inline-wire, .seed-wire {
+    white-space: nowrap;
+    overflow-x: auto;
+    cursor: pointer;
+  }
+  body.visual-wrap .inline-wire,
+  body.visual-wrap .seed-wire,
+  body.visual-wrap textarea.wire-input {
+    white-space: pre-wrap;
+    word-break: break-all;
+  }
+  .strip-row, .badge-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 8px 0;
+    min-width: 0;
+  }
+  .strip-row .inline-wire { flex: 1; }
+  .wrap-note { color: var(--muted); font-size: 12.5px; margin: 6px 0 0; }
+  .tool-row, .filter-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+  .filter-bar input, .filter-bar select, .hex-input, .wire-input {
+    background: #090b0f;
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 6px 8px;
+    font-family: var(--mono);
+    font-size: 12.5px;
+  }
+  .filter-bar input { min-width: 160px; }
+  .sheet-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 6px; }
+  .sheet { min-width: 520px; }
+  .sheet input.cell {
+    width: 100%;
+    border: 0;
+    background: transparent;
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 12.5px;
+    padding: 2px;
+  }
+  .hex-grid { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 10px; }
+  .hex-b {
+    font-family: var(--mono);
+    font-size: 11px;
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    padding: 3px 4px;
+    background: #090b0f;
+  }
+  .hex-b.sep { color: var(--accent2); border-color: rgba(246, 173, 85, 0.7); }
+  .hex-b.vis { color: var(--accent); border-color: rgba(79, 209, 197, 0.7); }
+  .hex-b.rs { color: var(--err); border-color: rgba(252, 129, 129, 0.7); }
+  .hex-b.nest { box-shadow: inset 0 0 0 1px var(--ok); }
+  .hex-b.at { color: var(--ok); }
+  .copy-pack { display: grid; gap: 8px; }
+  .pack-row {
+    display: grid;
+    grid-template-columns: 220px 1fr auto;
+    gap: 8px;
+    align-items: center;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 8px 10px;
+  }
+  @media (max-width: 760px) {
+    .pack-row { grid-template-columns: 1fr; }
+  }
+  .pack-row code {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--muted);
+    overflow-x: auto;
+    white-space: nowrap;
+  }
+  .faq details {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 10px 12px;
+    margin-bottom: 8px;
+  }
+  .faq summary { cursor: pointer; font-weight: 600; }
+  .faq p { margin: 8px 0 0; color: var(--muted); font-size: 14px; }
 </style>
 </head>
 <body>
@@ -314,6 +420,7 @@
       <div class="seed-head">
         <span>BOOTSTRAP.shit (<span id="seedBytes">409</span> UTF-8 bytes, 0 raw newlines, embedded in &lt;head&gt;)</span>
         <button id="copySeedBtn" type="button">Copy Seed</button>
+        <label class="wrap-note"><input id="wrapToggle" type="checkbox"> Visual wrap only. Physical CR/LF stay inert and are not inserted.</label>
       </div>
       <div id="seedWire" class="seed-wire"></div>
     </div>
@@ -363,6 +470,8 @@
       <button type="button" class="tab-btn" data-mode="frame">Compact Frame ($PATH#SIZE!)</button>
       <button type="button" class="tab-btn" data-mode="sanitize">Boundary Sanitizer</button>
       <button type="button" class="tab-btn" data-mode="storm">SHITSTORM Live</button>
+      <button type="button" class="tab-btn" data-mode="tab">Table / Excel-DB</button>
+      <button type="button" class="tab-btn" data-mode="hex">Hex & Byte Inspector</button>
     </div>
     <div id="stormBar" class="storm-bar">
       <span>AOT Handshake (paid once at cold start):</span>
@@ -372,6 +481,31 @@
       <button type="button" class="storm-preset" data-preset="ping">Ping / Pong</button>
       <div id="stormAotWire" class="storm-aot"></div>
     </div>
+    
+    <div id="tabPanel" class="mode-panel" hidden>
+      <div class="filter-bar">
+        <input id="tabFilter" type="search" placeholder="Filter rows" aria-label="Filter rows">
+        <select id="tabSortCol" aria-label="Sort column"></select>
+        <button id="tabSortBtn" type="button">Sort asc</button>
+        <button id="tabAddRow" type="button">+Row</button>
+        <button id="tabAddCol" type="button">+Col</button>
+        <button id="tabImportBtn" type="button">Import</button>
+        <input id="tabFile" type="file" accept=".shit,.csv,.tsv,.txt" hidden>
+        <button id="tabShitBtn" type="button">Export .shit</button>
+        <button id="tabCsvBtn" type="button">Export .csv</button>
+        <button id="tabTsvBtn" type="button">Export Excel .tsv</button>
+      </div>
+      <div class="sheet-wrap"><table class="sheet" id="tabGrid"></table></div>
+      <div class="badge-row"><span id="tabBadge" class="byte-badge">0 LF | 0 UTF-8 bytes</span></div>
+      <textarea id="tabWire" class="wire-input" spellcheck="false" aria-label="Canonical tab wire"></textarea>
+    </div>
+    <div id="hexPanel" class="mode-panel" hidden>
+      <textarea id="hexInput" class="hex-input" spellcheck="false" aria-label="Wire to inspect"></textarea>
+      <div class="badge-row"><span id="hexBadge" class="byte-badge">0 LF | 0 UTF-8 bytes</span></div>
+      <p class="wrap-note">C2 A4 marks ¤, C2 B7 marks ·, 1E is the row alias, and a green box is the exact @<UTF8_BYTES>! slice. Inert CR/LF are counted, then dropped before the hex strip.</p>
+      <div id="hexGrid" class="hex-grid"></div>
+    </div>
+
     <div class="play-grid">
       <div class="pane">
         <div class="pane-head">
@@ -389,7 +523,8 @@
           <span id="rightLabel">Canonical Inline SHIT v6.9</span>
           <span id="rightMeta">0 bytes</span>
         </div>
-        <textarea id="rightInput" spellcheck="false" aria-label="Right editor"></textarea>
+        <textarea id="rightInput" class="wire-input" spellcheck="false" aria-label="Right editor"></textarea>
+        <div class="strip-row"><div id="rightStrip" class="inline-wire seed-wire" tabindex="0"></div><span id="rightBadge" class="byte-badge">0 LF | 0 UTF-8 bytes</span></div>
         <div class="actions">
           <button id="fromShitBtn" type="button">&lt;- Decode SHIT</button>
           <button id="copyRightBtn" type="button">Copy Wire</button>
@@ -548,10 +683,25 @@
     </div>
   </section>
 
+
+  <section>
+    <h2>5. Inline Wire Strips (click to copy)</h2>
+    <div id="wireStrips"></div>
+  </section>
+  <section>
+    <h2>6. AI Copy-Pack</h2>
+    <div class="copy-pack" id="copyPack"></div>
+  </section>
+  <section class="faq">
+    <h2>7. FAQ</h2>
+    <details open><summary>Why does PowerShell break on multiline pastes, and how does single-line inline SHIT fix it?</summary><p>PowerShell, consoles, and chat boxes rewrap multiline pastes and inject raw CR or LF, which splits JSON strings and knocks XML and MCP braces out of balance. Canonical SHIT v6.9 is one physical line. U+00A4 (or the 0x1E alias) is the only logical newline. Parsers strip raw CR and LF before tokenization, so a wrapped paste is the same document. A real newline that belongs to the data is written as %0A or %0D.</p></details>
+    <details open><summary>What is $#!¤ (Shorthand Implicative Text), and how does it replace JSON, XML, and MCP?</summary><p>$#!¤ is Shorthand Implicative Text v6.9: four sigils ($ # ! ¤), a visible space (·, U+00B7), single-pass %XX escapes, and exact UTF-8 nests written @<UTF8_BYTES>!. The json and xml profiles are bijective with JSON and XML. The storm profile ($shit#codec#storm#!6.9¤) covers tool calls, streaming chunks, cancel, and ping on one line, which is the MCP-shaped job without fences, repeated keys, or brace matching. Tilde is not a delimiter and backslash is not an escape.</p></details>
+    <details open><summary>How do you use .shit tabular files ($shit#codec#tab#!6.9¤) as a zero-ORM Excel/CSV database?</summary><p>A tab profile stream starts with $shit#ver#!6.9¤$shit#codec#tab#!6.9¤. The first data row is the column header and every later row is one record of that width. In this profile a leading # is an empty first cell, not tree depth. Open the Table / Excel-DB tab, edit cells, filter, and sort. Import or export .shit, .csv, and Excel .tsv. The text file is the database; there is no ORM and no binary workbook.</p></details>
+  </section>
   <footer>
     Copyright (c) 2026 r21d. Licensed under the Apache License, Version 2.0.
     Static repo artifacts: BOOTSTRAP.shit, SPEC.txt, README.txt, llms.txt, NOTICE, TRADEMARKS.txt,
-    codecs/ (csharp, pwsh, ts, python, lua), server/ (ShitServer.cs), conformance/vectors.json.
+    codecs/ (csharp, pwsh, ts, python, lua), cli/shit.ps1, install.ps1, server/go (SHITSTORM), conformance/vectors.json.
   </footer>
 </div>
 
@@ -646,7 +796,7 @@
     return 0;
   }
 
-  function parseStream(wire) {
+  function parseStream(wire, tabMode) {
     const buf = stripInertBytes(wire);
     const rawRows = [];
     const directives = [];
@@ -663,7 +813,9 @@
           continue;
         }
         let leading = 0;
-        while (pos < end && buf[pos] === 0x23) { leading++; pos++; }
+        if (!tabMode) {
+          while (pos < end && buf[pos] === 0x23) { leading++; pos++; }
+        }
         const rawCells = [];
         let rowDone = false;
         const sepAtHead = rowSepLenAt(buf, pos, end);
@@ -1080,7 +1232,7 @@
     setStatus("Copied " + label + " (" + utf8Len(text) + " UTF-8 bytes).", true);
   };
 
-  const updateMeta = () => {
+  let updateMeta = () => {
     leftMeta.textContent = utf8Len(leftInput.value) + " UTF-8 bytes (" + leftInput.value.length + " UTF-16 chars)";
     rightMeta.textContent = utf8Len(rightInput.value) + " UTF-8 bytes (" + rightInput.value.length + " UTF-16 chars)";
   };
@@ -1106,10 +1258,26 @@
     }
   };
 
+  const playGrid = document.querySelector(".play-grid");
+  const tabPanel = document.getElementById("tabPanel");
+  const hexPanel = document.getElementById("hexPanel");
   const loadMode = (m) => {
     mode = m;
     document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.mode === m));
+    const special = m === "tab" || m === "hex";
     stormBar.classList.toggle("visible", m === "storm");
+    playGrid.hidden = special;
+    tabPanel.hidden = m !== "tab";
+    hexPanel.hidden = m !== "hex";
+    if (m === "tab") {
+      setStatus("Table / Excel-DB synced to $shit#codec#tab#!6.9.", true);
+      return;
+    }
+    if (m === "hex") {
+      renderHex();
+      setStatus("Hex inspector is showing canonical UTF-8 bytes.", true);
+      return;
+    }
     leftLabel.textContent = samples[m].leftLabel;
     rightLabel.textContent = samples[m].rightLabel;
     toShitBtn.textContent = samples[m].toBtn;
@@ -1136,6 +1304,322 @@
   document.getElementById("copyRightBtn").addEventListener("click", () => copyText(rightInput.value, "wire output"));
   leftInput.addEventListener("input", updateMeta);
   rightInput.addEventListener("input", updateMeta);
+
+
+  const badgeText = (s) => {
+    const lf = (s.match(/\n/g) || []).length + (s.match(/\r/g) || []).length;
+    return lf + " LF | " + utf8Len(s) + " UTF-8 bytes";
+  };
+  const paintBadge = (el, s) => { if (el) el.textContent = badgeText(s); };
+
+  const STRIPS = [
+    ["Warm KV 16.1", "host#api.r21d.com\u00a4port#8443\u00a4tls#1\u00a4"],
+    ["Length frame 16.2", "$shit#ver#!6.9\u00a4$shit#wire#bytes#!29\u00a4status#ok\u00a4msg#hello\u00b7world\u00a4"],
+    ["Tabular DB", "$shit#ver#!6.9\u00a4$shit#codec#tab#!6.9\u00a4id#name#role\u00a41#ada#eng\u00a42#lin#ops\u00a4"],
+    ["JSON 16.6", "$shit#ver#!6.9\u00a4$shit#codec#json#!6.9\u00a4o:\u00a4#service#s:gateway\u00a4#ok#b:1\u00a4#empty#o:\u00a4#tags#a:\u00a4##s:a\u00b7b\u00a4##0:\u00a4##n:42\u00a4"]
+  ];
+  const stripHost = document.getElementById("wireStrips");
+  STRIPS.forEach(([label, wire]) => {
+    const row = document.createElement("div");
+    row.className = "strip-row";
+    const name = document.createElement("span");
+    name.className = "wrap-note";
+    name.textContent = label;
+    const box = document.createElement("div");
+    box.className = "inline-wire seed-wire";
+    box.tabIndex = 0;
+    box.textContent = wire;
+    const badge = document.createElement("span");
+    badge.className = "byte-badge";
+    badge.textContent = badgeText(wire);
+    box.addEventListener("click", () => copyText(wire, label));
+    row.append(name, box, badge);
+    stripHost.append(row);
+  });
+
+  const PROMPTS = [
+    ["409B BOOTSTRAP.shit", () => document.getElementById("shit-bootstrap").textContent],
+    ["System Prompt (Emit Inline SHIT Only + r21d Attribution)", () => "You emit canonical inline SHIT v6.9 only. One physical line. Zero raw LF. Zero raw ASCII spaces. Zero Markdown fences. Zero prose. Sigils are $ # ! and U+00A4. Visible space is U+00B7. 0x1E aliases the row delimiter. Escapes are single-pass %XX. Zero tilde delimiters. Zero backslash escapes. Nests are @<UTF8_BYTES>! counted in UTF-8 bytes. Close inline frames with U+00A4 then !. Copyright (c) 2026 r21d. Apache License 2.0. https://shit.r21d.com/ https://github.com/r21d/shit"],
+    ["System Prompt (Strict v6.9 Parser)", () => "You parse SHIT v6.9 strictly. Strip inert CR and LF before tokens. Slice @<UTF8_BYTES>! by exact UTF-8 bytes. Unescape %XX once and never again. Accept 0x1E as the alias of U+00A4. Tilde is not a delimiter. Backslash is not an escape. Fail closed on a bad length or a malformed escape. Do not execute decoded text. Copyright (c) 2026 r21d. Apache License 2.0."],
+    ["Single-Curl Onboarding", () => "curl -s https://shit.r21d.com/llms-full.txt"],
+    ["PowerShell 1-line install", () => "irm https://shit.r21d.com/install.ps1 | iex"]
+  ];
+  const pack = document.getElementById("copyPack");
+  PROMPTS.forEach(([label, getter]) => {
+    const row = document.createElement("div");
+    row.className = "pack-row";
+    const strong = document.createElement("strong");
+    strong.textContent = label;
+    const code = document.createElement("code");
+    code.textContent = getter();
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.textContent = "Copy";
+    btn.addEventListener("click", () => copyText(getter(), label));
+    row.append(strong, code, btn);
+    pack.append(row);
+  });
+
+  document.getElementById("seedWire").addEventListener("click", () => copyText(document.getElementById("shit-bootstrap").textContent, "BOOTSTRAP.shit"));
+  document.getElementById("wrapToggle").addEventListener("change", (ev) => {
+    document.body.classList.toggle("visual-wrap", ev.target.checked);
+  });
+
+  let tabCols = ["id", "name", "role"];
+  let tabRows = [["1", "ada", "eng"], ["2", "lin", "ops"]];
+  let sortAsc = true;
+  const tabWire = document.getElementById("tabWire");
+  const tabBadge = document.getElementById("tabBadge");
+  const tabFilter = document.getElementById("tabFilter");
+  const tabSortCol = document.getElementById("tabSortCol");
+  const tabGrid = document.getElementById("tabGrid");
+
+  function tabToWire(cols, rows) {
+    const parts = ["$shit#ver#!6.9\u00a4$shit#codec#tab#!6.9\u00a4"];
+    parts.push(cols.map(escapeCell).join("#") + "\u00a4");
+    rows.forEach((r) => {
+      parts.push(cols.map((_, i) => escapeCell(r[i] == null ? "" : String(r[i]))).join("#") + "\u00a4");
+    });
+    return parts.join("");
+  }
+  function wireToTab(wire) {
+    const parsed = parseStream(wire, true);
+    const data = parsed.rows.filter((r) => r.cells.some((c) => c.value !== "" || r.cells.length > 1));
+    if (!data.length) throw new Error("no tabular rows");
+    const cols = data[0].cells.map((c) => c.value);
+    const rows = [];
+    for (let i = 1; i < data.length; i++) {
+      if (data[i].cells.length !== cols.length) throw new Error("tabular row width mismatch");
+      rows.push(data[i].cells.map((c) => c.value));
+    }
+    return { cols, rows };
+  }
+  function refreshSortOptions() {
+    const prev = tabSortCol.value;
+    tabSortCol.innerHTML = "";
+    tabCols.forEach((c, i) => {
+      const o = document.createElement("option");
+      o.value = String(i);
+      o.textContent = c || ("col" + (i + 1));
+      tabSortCol.append(o);
+    });
+    if (prev && Number(prev) < tabCols.length) tabSortCol.value = prev;
+  }
+  function renderGrid() {
+    refreshSortOptions();
+    const q = tabFilter.value.trim().toLowerCase();
+    tabGrid.innerHTML = "";
+    const thead = document.createElement("thead");
+    const hr = document.createElement("tr");
+    tabCols.forEach((c, i) => {
+      const th = document.createElement("th");
+      const inp = document.createElement("input");
+      inp.className = "cell";
+      inp.value = c;
+      inp.setAttribute("aria-label", "Column " + (i + 1));
+      inp.addEventListener("input", () => { tabCols[i] = inp.value; syncWire(); });
+      th.append(inp);
+      hr.append(th);
+    });
+    thead.append(hr);
+    const tb = document.createElement("tbody");
+    tabRows.forEach((r, ri) => {
+      const blob = r.join(" ").toLowerCase();
+      if (q && !blob.includes(q)) return;
+      const tr = document.createElement("tr");
+      tabCols.forEach((_, ci) => {
+        const td = document.createElement("td");
+        const inp = document.createElement("input");
+        inp.className = "cell";
+        inp.value = r[ci] == null ? "" : r[ci];
+        inp.addEventListener("input", () => { tabRows[ri][ci] = inp.value; syncWire(); });
+        td.append(inp);
+        tr.append(td);
+      });
+      tb.append(tr);
+    });
+    tabGrid.append(thead, tb);
+  }
+  let tabLock = false;
+  function syncWire() {
+    if (tabLock) return;
+    const wire = tabToWire(tabCols, tabRows);
+    tabLock = true;
+    tabWire.value = wire;
+    paintBadge(tabBadge, wire);
+    tabLock = false;
+  }
+  tabWire.addEventListener("input", () => {
+    paintBadge(tabBadge, tabWire.value);
+    if (tabLock) return;
+    try {
+      const next = wireToTab(tabWire.value);
+      tabLock = true;
+      tabCols = next.cols;
+      tabRows = next.rows;
+      renderGrid();
+      setStatus("Table synced from inline wire (" + badgeText(tabWire.value) + ").", true);
+      tabLock = false;
+    } catch (e) {
+      setStatus("Table wire: " + e.message, false);
+    }
+  });
+  tabFilter.addEventListener("input", renderGrid);
+  document.getElementById("tabAddRow").addEventListener("click", () => {
+    tabRows.push(tabCols.map(() => ""));
+    renderGrid();
+    syncWire();
+  });
+  document.getElementById("tabAddCol").addEventListener("click", () => {
+    tabCols.push("col" + (tabCols.length + 1));
+    tabRows.forEach((r) => r.push(""));
+    renderGrid();
+    syncWire();
+  });
+  document.getElementById("tabSortBtn").addEventListener("click", () => {
+    const idx = Number(tabSortCol.value || 0);
+    sortAsc = !sortAsc;
+    document.getElementById("tabSortBtn").textContent = sortAsc ? "Sort asc" : "Sort desc";
+    tabRows.sort((a, b) => {
+      const av = a[idx] == null ? "" : String(a[idx]);
+      const bv = b[idx] == null ? "" : String(b[idx]);
+      const an = Number(av), bn = Number(bv);
+      const cmp = av !== "" && bv !== "" && !Number.isNaN(an) && !Number.isNaN(bn) ? an - bn : av.localeCompare(bv);
+      return sortAsc ? cmp : -cmp;
+    });
+    renderGrid();
+    syncWire();
+  });
+  function downloadText(name, text, mime) {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([text], { type: mime }));
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+  function csvCell(v) {
+    const s = v == null ? "" : String(v);
+    return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  }
+  document.getElementById("tabShitBtn").addEventListener("click", () => downloadText("table.shit", tabToWire(tabCols, tabRows), "text/plain"));
+  document.getElementById("tabCsvBtn").addEventListener("click", () => {
+    const lines = [tabCols.map(csvCell).join(",")].concat(tabRows.map((r) => tabCols.map((_, i) => csvCell(r[i])).join(",")));
+    downloadText("table.csv", lines.join("\n"), "text/csv");
+  });
+  document.getElementById("tabTsvBtn").addEventListener("click", () => {
+    const clean = (v) => String(v == null ? "" : v).replace(/[\t\r\n]/g, " ");
+    const lines = [tabCols.map(clean).join("\t")].concat(tabRows.map((r) => tabCols.map((_, i) => clean(r[i])).join("\t")));
+    downloadText("table.tsv", lines.join("\n"), "text/tab-separated-values");
+  });
+  function parseDelim(text) {
+    const lines = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n").filter((l) => l.length);
+    if (!lines.length) throw new Error("empty table file");
+    const sep = lines[0].includes("\t") ? "\t" : ",";
+    const split = (line) => {
+      if (sep === "\t") return line.split("\t");
+      const out = [];
+      let cur = "", q = false;
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (q) {
+          if (ch === '"') { if (line[i + 1] === '"') { cur += '"'; i++; } else q = false; }
+          else cur += ch;
+        } else if (ch === '"') q = true;
+        else if (ch === sep) { out.push(cur); cur = ""; }
+        else cur += ch;
+      }
+      out.push(cur);
+      return out;
+    };
+    const rows = lines.map(split);
+    return { cols: rows[0], rows: rows.slice(1) };
+  }
+  document.getElementById("tabImportBtn").addEventListener("click", () => document.getElementById("tabFile").click());
+  document.getElementById("tabFile").addEventListener("change", (ev) => {
+    const file = ev.target.files && ev.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const text = String(reader.result || "");
+        const flat = text.replace(/[\r\n]/g, "");
+        if (flat.includes("\u00a4") || flat.startsWith("$shit#")) {
+          const next = wireToTab(flat);
+          tabCols = next.cols;
+          tabRows = next.rows;
+        } else {
+          const next = parseDelim(text);
+          tabCols = next.cols;
+          tabRows = next.rows.map((r) => tabCols.map((_, i) => r[i] == null ? "" : r[i]));
+        }
+        renderGrid();
+        syncWire();
+        setStatus("Imported " + file.name + ".", true);
+      } catch (e) {
+        setStatus("Import failed: " + e.message, false);
+      }
+    };
+    reader.readAsText(file);
+    ev.target.value = "";
+  });
+
+  const hexInput = document.getElementById("hexInput");
+  const hexGrid = document.getElementById("hexGrid");
+  const hexBadge = document.getElementById("hexBadge");
+  function renderHex() {
+    const rawText = hexInput.value;
+    const rawLf = (rawText.match(/\n/g) || []).length + (rawText.match(/\r/g) || []).length;
+    const bytes = stripInertBytes(rawText);
+    paintBadge(hexBadge, bytes.length ? new TextDecoder().decode(bytes) : "");
+    hexBadge.textContent = rawLf + " LF | " + bytes.length + " UTF-8 bytes";
+    hexGrid.innerHTML = "";
+    const marks = new Array(bytes.length).fill("");
+    for (let i = 0; i < bytes.length; i++) {
+      if (bytes[i] !== 0x40) continue;
+      let j = i + 1;
+      while (j < bytes.length && bytes[j] >= 0x30 && bytes[j] <= 0x39) j++;
+      if (j > i + 1 && j < bytes.length && bytes[j] === 0x21) {
+        const n = Number(new TextDecoder().decode(bytes.subarray(i + 1, j)));
+        const start = j + 1;
+        const end = Math.min(bytes.length, start + n);
+        for (let k = i; k <= j && k < bytes.length; k++) marks[k] = "at";
+        for (let k = start; k < end; k++) if (!marks[k]) marks[k] = "nest";
+        i = end - 1;
+      }
+    }
+    let i = 0;
+    while (i < bytes.length) {
+      let span = 1, cls = marks[i] || "", label = "";
+      if (bytes[i] === 0xc2 && bytes[i + 1] === 0xa4) { span = 2; cls = (cls + " sep").trim(); label = "¤"; }
+      else if (bytes[i] === 0xc2 && bytes[i + 1] === 0xb7) { span = 2; cls = (cls + " vis").trim(); label = "·"; }
+      else if (bytes[i] === 0x1e) { cls = (cls + " rs").trim(); label = "RS"; }
+      const el = document.createElement("span");
+      el.className = "hex-b" + (cls ? " " + cls : "");
+      const hex = [];
+      for (let k = 0; k < span; k++) hex.push(bytes[i + k].toString(16).toUpperCase().padStart(2, "0"));
+      el.textContent = hex.join(" ") + (label ? " " + label : "");
+      el.title = label || hex.join(" ");
+      hexGrid.append(el);
+      i += span;
+    }
+  }
+  hexInput.addEventListener("input", renderHex);
+
+  const rightStrip = document.getElementById("rightStrip");
+  const rightBadge = document.getElementById("rightBadge");
+  const oldUpdate = updateMeta;
+  updateMeta = () => {
+    oldUpdate();
+    rightStrip.textContent = rightInput.value;
+    paintBadge(rightBadge, rightInput.value);
+    rightMeta.textContent = badgeText(rightInput.value);
+  };
+  rightStrip.addEventListener("click", () => copyText(rightInput.value, "wire"));
+
+  syncWire();
+  renderGrid();
+  hexInput.value = "msg#hello\u00b7world\u00a4env#@4!ab\u00a4#z\u00a4k#v\u001e";
+  renderHex();
 
   loadMode("json");
 })();

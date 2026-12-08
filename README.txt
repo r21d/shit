@@ -4,6 +4,8 @@ README.txt
 SHORTHAND IMPLICATIVE TEXT (SHIT / $#!¤) v6.9
 =============================================
 
+Canonical: https://shit.r21d.com/
+Install (PowerShell): irm https://shit.r21d.com/install.ps1 | iex
 Copyright (c) 2026 r21d. All rights reserved.
 License: Apache License, Version 2.0 (see LICENSE, NOTICE, TRADEMARKS.txt)
 Encoding: UTF-8, no BOM, plain text (no Markdown # headings or code fences)
@@ -59,8 +61,15 @@ waste tokens and collide with # syntax.
 
 SHIT ($#!¤) passes inline breadcrumbs through any CLI pipe, argument, log,
 URL, or chat turn with zero newline breakage, 100% bijective JSON and XML
-interchange, and native sync/async tool execution via SHITSTORM
-($shit#codec#storm#!6.9¤) and shitserver.
+interchange, Spreadsheet/Excel-DB tabular interchange (Tab / CSV <-> SHIT
+rows with # column separators and ¤ row terminators, safe for Excel/Sheets
+formula/CSV roundtrips via cli/shit.ps1 csv), and native sync/async tool
+execution via SHITSTORM ($shit#codec#storm#!6.9¤) and shitserver.
+
+SHITSERVER OPTIONS (GO & C# NATIVEAOT)
+--------------------------------------
+- Go (server/go/): Zero-dependency Go stdlib SHITSTORM stdio server (ping/echo/tool dispatch).
+- C# (server/ShitServer.csproj): .NET 8 NativeAOT-ready SHITSTORM stdio server.
 
 
 QUICKSTART (ALL FIVE EMIT THE EXACT 20-BYTE FRAME $DOC#12!hello·world¤)

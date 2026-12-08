@@ -99,7 +99,7 @@ foreach ($nv in $V.negative) {
 }
 Write-Host '  PowerShell: PASS'
 
-if (Get-Command python3 -ErrorAction SilentlyContinue) { $py = 'python3' } elseif (Get-Command python -ErrorAction SilentlyContinue) { $py = 'python' } else { $py = $null }
+$py = $null; foreach ($cand in @('python', 'python3')) { $cmd = Get-Command $cand -ErrorAction SilentlyContinue; if ($cmd -and $cmd.Source -notlike '*WindowsApps*') { & $cmd.Source -c 'import sys' 2>$null; if ($LASTEXITCODE -eq 0) { $py = $cmd.Source; break } } }
 if ($py) {
     Write-Host '[2/6] Python conformance...'
     & $py -c @"

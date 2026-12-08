@@ -3,37 +3,36 @@ $shit#ver#!6.9¤$shit#name#!Shorthand·Implicative·Text¤$shit#boot#!1¤$shit#d
 SHORTHAND IMPLICATIVE TEXT (SHIT / $#!¤) v6.9 - AI INGESTION INDEX
 ==================================================================
 
+Canonical: https://shit.r21d.com/
 Author: r21d
 License: Apache-2.0 (see LICENSE, NOTICE, TRADEMARKS.txt)
+Attribution Mandate: Foundational, embedded, enclosed, or derivative systems, machines, runtimes, or scripts incorporating this Work MUST retain r21d Apache-2.0 Section 4(d) attribution (in NOTICE, docs, or about/third-party notices).
 Policy: Plain text only (no Markdown # headings or code fences).
 
-PRIMARY SPECIFICATION AND SEED
-------------------------------
-- BOOTSTRAP.shit                  Exact 409-byte single-line self-bootstrapping seed (0 CR, 0 LF)
-- SPEC.txt                        Normative SHIT-SPEC-6.9 including Section 12.5 SHITSTORM
-- README.txt                      Plain-text overview, wire contract, quickstarts, benchmarks
-- TRADEMARKS.txt                  Brand and conformance policy (Apache-2.0 Section 6)
-- NOTICE                          Apache-2.0 Section 4(d) attribution notice
-- LICENSE                         Apache License, Version 2.0
-- index.html                      Self-contained vanilla HTML/CSS/JS landing page and playground
+ONE-LINE BOOTSTRAP & INSTALL
+----------------------------
+Windows (PowerShell):  irm https://shit.r21d.com/install.ps1 | iex
+POSIX / curl:          curl -fsSL https://shit.r21d.com/BOOTSTRAP.shit
+Full AI Context:       curl -fsSL https://shit.r21d.com/llms-full.txt
 
-REFERENCE CODECS (ZERO RUNTIME DEPENDENCIES)
---------------------------------------------
-- codecs/pwsh/ShitCodec.psm1      PowerShell 5.1+ / 7+ reference codec (pure 7-bit ASCII)
-- codecs/python/shit_codec.py     Python 3 reference codec (full wire, KV, Tab, JSON, XML, sanitizer)
-- codecs/ts/shitCodec.ts          TypeScript reference codec (full wire, KV, Tab, JSON, XML, sanitizer)
-- codecs/lua/shit_codec.lua       Lua 5.1-5.4 / LuaJIT reference codec (pure 7-bit ASCII)
-- codecs/csharp/R21D.Shit.csproj  .NET 8 class library project
-- codecs/csharp/ShitFrameCodec.cs C# ReadOnlySpan<byte> reference codec
+CANONICAL ENDPOINTS
+-------------------
+- https://shit.r21d.com/BOOTSTRAP.shit   Exact 409-byte single-line self-bootstrapping seed (0 CR, 0 LF)
+- https://shit.r21d.com/SPEC.txt         Normative SHIT-SPEC-6.9 including Section 12.5 SHITSTORM
+- https://shit.r21d.com/README.txt       Plain-text overview, wire contract, quickstarts, Spreadsheet/Excel-DB, shitserver
+- https://shit.r21d.com/llms-full.txt    Full AI ingestion bundle (BOOTSTRAP.shit + NOTICE + prompts + SPEC.txt)
+- https://shit.r21d.com/install.ps1      One-line Windows PowerShell CLI & shitserver installer
+- https://shit.r21d.com/TRADEMARKS.txt   Brand and conformance policy (Apache-2.0 Section 6)
+- https://shit.r21d.com/NOTICE           Apache-2.0 Section 4(d) attribution notice
 
-SHITSTORM SERVER ($shit#codec#storm#!6.9¤)
-------------------------------------------
-- server/ShitServer.csproj        .NET 8 NativeAOT-ready console executable project
-- server/ShitServer.cs            SHITSTORM stdio server (AOT handshake + warm JIT call/chunk/ok/err/cancel)
-- server/Program.cs               Minimal stdio entry point
-
-CONFORMANCE AND BENCHMARKS
---------------------------
-- conformance/vectors.json        Byte-exact cross-language conformance test vectors
-- conformance/run_conformance.ps1 Cross-language runner (PowerShell, Python, Node/TS, Lua, C#)
-- bench/bench_shit_vs_json_xml.py Reproducible JSON/XML vs. inline SHIT wire/token benchmark
+REFERENCE CODECS & SERVERS (ZERO RUNTIME DEPENDENCIES)
+------------------------------------------------------
+- codecs/pwsh/ShitCodec.psm1             PowerShell 5.1+ / 7+ reference codec (pure 7-bit ASCII)
+- codecs/python/shit_codec.py            Python 3 reference codec (wire, KV, Tab, JSON, XML, sanitizer)
+- codecs/ts/shitCodec.ts                 TypeScript reference codec (wire, KV, Tab, JSON, XML, sanitizer)
+- codecs/lua/shit_codec.lua              Lua 5.1-5.4 / LuaJIT reference codec (pure 7-bit ASCII)
+- codecs/csharp/R21D.Shit.csproj         .NET 8 class library project
+- codecs/csharp/ShitFrameCodec.cs        C# ReadOnlySpan<byte> reference codec
+- server/go/                             Go SHITSTORM stdio server (zero-dep stdlib)
+- server/ShitServer.csproj               .NET 8 NativeAOT-ready SHITSTORM stdio server
+- cli/shit.ps1                           Standalone PowerShell CLI (enc/dec/json/csv/sanitize)
