@@ -649,8 +649,6 @@ A conformant Boundary Sanitizer:
    5. Recalculates broken "$shit#wire#bytes#!<N>¤" and "@<N>!" UTF-8 byte
       counts bottom-up (innermost nested frames first, then outer frames) when
       an LLM miscounted UTF-8 bytes.
-   6. NEVER executes, evaluates, or shell-expands any decoded token. All
-      outputs are inert UTF-8 strings or typed AST values.
 
 
 -------------------------------------------------------------------------------
