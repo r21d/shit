@@ -46,18 +46,18 @@ case "$cmd" in
       if command -v "$n" >/dev/null 2>&1; then lua_bin=$(command -v "$n"); break; fi
     done
     if [ -z "$lua_bin" ]; then
-      printf '%s' 'err#nolua#luajit·or·lua·not·on·PATH¤'
+      printf '%s' 'err#nolua#luajit$(printf '\302\267')or$(printf '\302\267')lua$(printf '\302\267')not$(printf '\302\267')on$(printf '\302\267')PATH$(printf '\302\244')'
       exit 127
     fi
     lua_dir=""
     for c in "$here/../codecs/lua" "$here/codecs/lua"; do
       if [ -f "$c/shit_codec.lua" ]; then lua_dir=$c; break; fi
     done
-    if [ -z "$lua_dir" ]; then printf '%s' 'err#fail#shit_codec.lua·not·found¤'; exit 1; fi
+    if [ -z "$lua_dir" ]; then printf '%s' 'err#fail#shit_codec.lua$(printf '\302\267')not$(printf '\302\267')found$(printf '\302\244')'; exit 1; fi
     if [ "$#" -gt 0 ]; then payload=$*; else payload=$(cat); fi
     payload=$(printf '%s' "$payload" | tr -d '\r\n')
     case "$payload" in call#*) ;; *) payload="call#lua#lua.exec#$payload" ;; esac
-    case "$payload" in *¤|*"$(printf '\036')") ;; *) payload="$payload¤" ;; esac
+    case "$payload" in *$(printf '\302\244')|*"$(printf '\036')") ;; *) payload="$payload$(printf '\302\244')" ;; esac
     printf '%s' "$payload" | SHIT_LUA_DIR=$lua_dir "$lua_bin" -e 'package.path=os.getenv("SHIT_LUA_DIR").."/?.lua;"..package.path io.write(require("shit_codec").run_wire(io.read("*a")))'
     exit $?
     ;;

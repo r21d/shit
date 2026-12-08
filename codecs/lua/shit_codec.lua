@@ -453,10 +453,14 @@ local function parse_region(buf, start_pos, end_pos, st, strict, max_bytes, max_
           if rc.is_opaque then
             toks[#toks + 1] = { value = rc.raw, is_opaque = true }
           else
-            if strict and i == 1 and d == 0 and byte(rc.raw, 1) == 0x24 then
-              error("ShitDecodeError: unescaped leading $")
+            if #rc.raw >= 2 and byte(rc.raw, 1) == 0x24 and byte(rc.raw, 2) == 0x21 then
+              toks[#toks + 1] = { value = rc.raw, is_opaque = false }
+            else
+              if strict and i == 1 and d == 0 and byte(rc.raw, 1) == 0x24 then
+                error("ShitDecodeError: unescaped leading $")
+              end
+              toks[#toks + 1] = { value = M.unescape_cell(rc.raw, strict), is_opaque = false }
             end
-            toks[#toks + 1] = { value = M.unescape_cell(rc.raw, strict), is_opaque = false }
           end
         end
         st.rows[#st.rows + 1] = { depth = d, cells = toks, used_rs = row_rs }

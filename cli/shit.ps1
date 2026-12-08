@@ -84,9 +84,13 @@ function Get-ShitDatagrams {
     param([string]$Wire)
     $rd = [char]0x00A4; $rs = [char]0x1E
     $w = $Wire
-    if ($w.EndsWith([string]$rd) -or $w.EndsWith([string]$rs)) { $w = $w.Substring(0, $w.Length - 1) }
     $bytes = $utf8.GetBytes($w)
-    if ($bytes.Length + 1 -le 1200) { return ,@($utf8.GetBytes($w + [string]$rs)) }
+    if ($bytes.Length -le 1200) {
+        $single = if ($w.EndsWith([string]$rd) -or $w.EndsWith([string]$rs)) { $w.Substring(0, $w.Length - 1) + [string]$rs } else { $w + [string]$rs }
+        $arr = New-Object System.Collections.Generic.List[object]
+        $arr.Add([byte[]]$utf8.GetBytes($single))
+        return ,$arr.ToArray()
+    }
     $id = [Guid]::NewGuid().ToString('N').Substring(0, 8)
     $room = 1200 - $utf8.GetByteCount("chunk#$id#9999999#9999999#@9999!") - 1
     $parts = New-Object System.Collections.Generic.List[object]

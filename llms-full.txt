@@ -6,9 +6,9 @@ Foundational, embedded, enclosed, or derivative systems, machines, runtimes, or 
 
 AI PARSE / EMIT / SHITSERVER PROMPTS
 ==================================
-1. PARSE: Strip physical CR/LF, tokenize on ¤ (0x1E) rows, # columns, ! value binder, @BYTES! nested UTF-8 frames; unescape % last.
+1. PARSE: Strip physical CR/LF, tokenize on ¤ (0x1E) rows, # columns, ! value binder, @BYTES! nested UTF-8 frames, and $!...#! / $!...##! address spans; unescape % last.
 2. EMIT: Escape % first (%25,%23,%A4,%24,%21,%B7,%0A,%0D,%09,%1E,%40), use · (U+00B7) for space, single ¤ per row, optional ¤! inline close; zero Markdown fences.
-3. SHITSERVER: Exchange $shit#codec#storm#!6.9¤ stdio frames (ping/echo/call/chunk/ok/err/cancel) via server/go/ or server/ShitServer.csproj.
+3. SHITSERVER: Exchange $shit#codec#storm#!6.9¤ stdio/UDP frames via server/go/, server/ShitServer.csproj, or server/ShitUdp.cs.
 
 SHORTHAND IMPLICATIVE TEXT (SHIT / $#!¤) - NORMATIVE SPECIFICATION
 ==================================================================
@@ -536,6 +536,8 @@ All built-in profiles declare their mode under the lockstep v6.9 branch using
         <d '#' chars><TAG><escaped_val>¤
    - Empty objects ("o:") and empty arrays ("a:") emit zero child rows at
      depth + 1, distinguishing them cleanly from null ("0:").
+   - Empty object key "" is encoded as the 0-byte opaque cell "@0!"
+     ({"":1} -> o:¤#@0!#n:1¤). A literal key "@0!" stays "%400%21".
    - Number lexical preservation: decoders parse "n:<lexeme>" as JSON numbers
      (integers vs. floats preserved per RFC 8259).
 
@@ -622,6 +624,25 @@ All built-in profiles declare their mode under the lockstep v6.9 branch using
       - Embedding a single turn inside chat prose appends "¤!" to hard-close
         the turn cleanly.
 
+   MCP JSON-RPC 2.0 to SHITSTORM Row Mapping:
+
+      Table 12.3 - MCP Mapping
+      initialize request              -> hello#<peer_id>#<ver>[#<cap>...]¤
+      tools/list, resources/list,
+        prompts/list result entry     -> cap#<kind>#<id>#<name>[#<sig>]¤
+      tools/call, resources/read,
+        prompts/get request           -> call#<req_id>#<target>[#<arg>]¤
+                                         (params as @BYTES! JSON cell)
+      result (success response)       -> ok#<req_id>[#<result>]¤
+      error {code,message}            -> err#<req_id>#<code>#<message>¤
+      notifications/progress          -> prog#<req_id>#<done>#<total>¤
+      notifications/cancelled         -> cancel#<req_id>¤
+      resources/subscribe             -> sub#<sub_id>#<topic>¤
+      resources/unsubscribe           -> unsub#<sub_id>¤
+      notifications/resources/updated -> ev#<sub_id>#<seq>#<payload>¤
+      ping request / response         -> ping#<nonce>¤ / pong#<nonce>¤
+      JSON-RPC "id" maps to <req_id>; notifications (no id) expect no reply.
+
    3. Worked Byte-Exact SHITSTORM Examples:
 
       (a) Cold Handshake and AOT Tool Advertisement:
@@ -639,6 +660,47 @@ All built-in profiles declare their mode under the lockstep v6.9 branch using
           Body: ok#r1#status=200¤  (16 + 2 = 18 UTF-8 bytes)
           Wire:
           $shit#ver#!6.9¤$shit#codec#storm#!6.9¤$shit#wire#bytes#!18¤ok#r1#status=200¤
+
+
+12.6 Inline Address / Pointer Spans ($!...#!)
+
+   A cell whose first two characters are the literal "$!" enters address mode.
+   While in address mode "#" separates breadcrumb segments instead of row
+   columns. Directive rows ($shit#ver#!6.9¤) are unaffected: address mode
+   triggers only for a cell that starts with "$!".
+
+   Termination:
+   - "#!" closes the address and terminates the address cell. Normal row
+     columns resume on the very next character (no "#" separator is needed).
+     "#!" followed directly by ¤ or 0x1E closes the row cleanly with no
+     trailing empty cell.
+   - A row delimiter (¤ or 0x1E) implicitly closes an open address at
+     end-of-row.
+   - An empty first segment denotes the POSIX root "/".
+
+   Directory rule: a trailing empty segment ("##!") marks a directory/container;
+   "#!" after a non-empty segment marks a leaf/file. Never infer this from file
+   extensions. Examples: $!#etc#nginx##! = /etc/nginx/ ; $!#etc#nginx#nginx.conf#!
+   = /etc/nginx/nginx.conf ; $!U:#Saved·Games#shit##! = U:\Saved Games\shit\ .
+   cp#$!#tmp#a#!$!U:#backups##! copies file a INTO directory backups, while
+   cp#$!#tmp#a#!$!U:#backups#! copies file a TO the path backups. Decoders
+   preserve the trailing empty segment (segments[-1] == "").
+
+   Segments use ordinary cell escaping (space = ·, %23 for "#", %21 for "!").
+
+   Examples:
+      Windows drive : $!U:#Saved·Games#shit#SPEC.txt#!
+      POSIX path    : $!#etc#nginx#nginx.conf#!
+      DNS / URL     : $!shit.r21d.com#cli#shit.sh#!
+      IP and port   : $!10.0.0.5:8080#api#v1#!
+      SMB           : $!fileserver#share#docs#a.txt#!
+      Origin tag    : $!r21d@host01#!
+      Mid-row       : call#r1#fs.read#$!U:#Saved·Games#shit#SPEC.txt#!ro#5000¤
+      Implicit EOL  : ping#$!10.0.0.5:8080#health¤
+
+   Helpers: encode_addr(segments) = "$!" + join("#", escaped) + "#!";
+   decode_addr(cell) returns the unescaped segments. Vectors: conformance/
+   vectors.json key "addr".
 
 
 -------------------------------------------------------------------------------
@@ -661,8 +723,12 @@ A conformant Boundary Sanitizer:
    5. Recalculates broken "$shit#wire#bytes#!<N>¤" and "@<N>!" UTF-8 byte
       counts bottom-up (innermost nested frames first, then outer frames) when
       an LLM miscounted UTF-8 bytes.
-   6. NEVER executes, evaluates, or shell-expands any decoded token. All
-      outputs are inert UTF-8 strings or typed AST values.
+
+
+   Transparency: implementations SHOULD offer a strict mode (reject input
+   needing repair) and a sanitized mode (apply steps 1-5), and MUST report
+   which mode produced the output. Sanitized output SHOULD carry a sha256
+   digest of the original input bytes so repairs remain auditable.
 
 
 -------------------------------------------------------------------------------

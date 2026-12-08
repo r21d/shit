@@ -289,6 +289,7 @@ function parseRegion(buf: Uint8Array, start: number, end: number, st: PState, st
         const [op, cb] = rawCells[i];
         if (op) toks.push({ value: decodeUtf8(cb), isOpaque: true, rawBytes: cb });
         else {
+          if (cb.length >= 2 && cb[0] === 0x24 && cb[1] === 0x21) { toks.push({ value: decodeUtf8(cb), isOpaque: false }); continue; }
           if (strict && i === 0 && d === 0 && cb[0] === 0x24) throw new ShitDecodeError("unescaped leading $");
           toks.push({ value: unescape_cell(cb, strict), isOpaque: false });
         }

@@ -260,6 +260,7 @@ function Invoke-ParseRegion {
                     }
                 }
             }
+            if (-not $isOp -and ($pos + 1) -lt $End -and $Buf[$pos] -eq 0x24 -and $Buf[$pos + 1] -eq 0x21) { $aStart = $pos; $pos += 2; while ($pos -lt $End) { if ($Buf[$pos] -eq 0x23 -and ($pos + 1) -lt $End -and $Buf[$pos + 1] -eq 0x21) { $pos += 2; $rawCells.Add([pscustomobject]@{ IsOpaque = $false; IsAddr = $true; Offset = $aStart; Length = ($pos - $aStart) }); $isOp = $true; if ($pos -ge $End) { throw 'ShitFramingError: unterminated row after #!' }; $sepA = Get-RowSepLenAt -Buf $Buf -Pos $pos -End $End; if ($sepA -gt 0) { $rowUsedRs = ($sepA -eq 1); if ($rowUsedRs) { $State.UsedRs = $true }; $pos += $sepA; $rowDone = $true }; break }; $sepE = Get-RowSepLenAt -Buf $Buf -Pos $pos -End $End; if ($sepE -gt 0) { $rawCells.Add([pscustomobject]@{ IsOpaque = $false; IsAddr = $true; Offset = $aStart; Length = ($pos - $aStart) }); $isOp = $true; $rowUsedRs = ($sepE -eq 1); if ($rowUsedRs) { $State.UsedRs = $true }; $pos += $sepE; $rowDone = $true; break }; $pos++ }; if (-not $isOp) { throw 'ShitFramingError: unterminated $! address span' } }
             if (-not $isOp) {
                 $cStart = $pos
                 while ($true) {
@@ -299,6 +300,7 @@ function Invoke-ParseRegion {
             for ($i = $bIdx + 1; $i -lt $rawCells.Count; $i++) {
                 $rc = $rawCells[$i]; $sl = Get-ByteSlice -Buffer $Buf -Offset $rc.Offset -Length $rc.Length
                 if ($rc.IsOpaque) { $sv = $script:StrictUtf8.GetString($sl); $vals.Add($sv); $vToks.Add([pscustomobject]@{ Value = $sv; IsOpaque = $true; RawBytes = $sl }) }
+                elseif ($rc.PSObject.Properties['IsAddr'] -and $rc.IsAddr) { $sv = $script:StrictUtf8.GetString($sl); $vals.Add($sv); $vToks.Add([pscustomobject]@{ Value = $sv; IsOpaque = $false; RawBytes = $null }) }
                 else { $sv = ConvertFrom-ShitCellBytes -Raw $sl -Strict $Strict; $vals.Add($sv); $vToks.Add([pscustomobject]@{ Value = $sv; IsOpaque = $false; RawBytes = $null }) }
             }
             $State.Directives.Add([pscustomobject]@{ Root = $root; Context = $ctx; Values = $vals; RawValues = $vToks; UsedRs = $rowUsedRs })
@@ -343,6 +345,7 @@ function Invoke-ParseRegion {
             for ($i = 0; $i -lt $rawCells.Count; $i++) {
                 $rc = $rawCells[$i]; $sl = Get-ByteSlice -Buffer $Buf -Offset $rc.Offset -Length $rc.Length
                 if ($rc.IsOpaque) { $toks.Add([pscustomobject]@{ Value = $script:StrictUtf8.GetString($sl); IsOpaque = $true; RawBytes = $sl }) }
+                elseif ($rc.PSObject.Properties['IsAddr'] -and $rc.IsAddr) { $toks.Add([pscustomobject]@{ Value = $script:StrictUtf8.GetString($sl); IsOpaque = $false; RawBytes = $null }) }
                 else {
                     if ($Strict -and $i -eq 0 -and $d -eq 0 -and $rc.Length -gt 0 -and $sl[0] -eq 0x24) { throw 'ShitDecodeError: unescaped leading $' }
                     $toks.Add([pscustomobject]@{ Value = (ConvertFrom-ShitCellBytes -Raw $sl -Strict $Strict); IsOpaque = $false; RawBytes = $null })

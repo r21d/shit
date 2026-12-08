@@ -41,10 +41,10 @@ if ($onWin) {
 } else { Write-Host 'skip diskpart (not Windows)' }
 
 # 4 loopback UDP: listener process, then sender
-$port = 49000 + (Get-Random -Maximum 500)
+$port = 24000 + (Get-Random -Maximum 500)
 $outFile = [System.IO.Path]::GetTempFileName()
 $shell = (Get-Process -Id $PID).Path
-$lp = Start-Process -FilePath $shell -ArgumentList @('-NoProfile', '-File', $cli, 'udp', 'listen', "$port", '1') -RedirectStandardOutput $outFile -PassThru -WindowStyle Hidden
+$lp = Start-Process -FilePath $shell -ArgumentList @('-NoProfile', '-File', "`"$cli`"", 'udp', 'listen', "$port", '1') -RedirectStandardOutput $outFile -PassThru -WindowStyle Hidden
 Start-Sleep -Seconds 2
 $msg = 'ping#1#hello' + $rd
 & $shell -NoProfile -File $cli udp send "127.0.0.1:$port" $msg | Out-Null
@@ -57,7 +57,7 @@ Remove-Item $outFile -ErrorAction SilentlyContinue
 $big = ('k' + '#' + ('v' * 40) + $rd) * 200
 $port2 = $port + 1
 $outFile2 = [System.IO.Path]::GetTempFileName()
-$lp2 = Start-Process -FilePath $shell -ArgumentList @('-NoProfile', '-File', $cli, 'udp', 'listen', "$port2", '1') -RedirectStandardOutput $outFile2 -PassThru -WindowStyle Hidden
+$lp2 = Start-Process -FilePath $shell -ArgumentList @('-NoProfile', '-File', "`"$cli`"", 'udp', 'listen', "$port2", '1') -RedirectStandardOutput $outFile2 -PassThru -WindowStyle Hidden
 Start-Sleep -Seconds 2
 & $shell -NoProfile -File $cli udp send "127.0.0.1:$port2" $big | Out-Null
 [void]$lp2.WaitForExit(8000)

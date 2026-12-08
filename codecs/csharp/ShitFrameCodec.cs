@@ -434,6 +434,7 @@ public static class ShitFrameCodec
                     if (rc[i].Op) { byte[] cp = buf.AsSpan(rc[i].Off, rc[i].Len).ToArray(); toks.Add(new CellToken(StrictUtf8.GetString(cp), true, cp)); }
                     else
                     {
+                        if (rc[i].Len >= 2 && buf[rc[i].Off] == 0x24 && buf[rc[i].Off + 1] == 0x21) { toks.Add(new CellToken(StrictUtf8.GetString(buf.AsSpan(rc[i].Off, rc[i].Len)))); continue; }
                         if (strict && i == 0 && d == 0 && rc[i].Len > 0 && buf[rc[i].Off] == 0x24) throw new ShitDecodeException("unescaped leading $");
                         toks.Add(new CellToken(UnescapeCell(buf.AsSpan(rc[i].Off, rc[i].Len), strict)));
                     }

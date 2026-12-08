@@ -240,7 +240,29 @@ if (Get-Command dotnet -ErrorAction SilentlyContinue) {
     if ($LASTEXITCODE -ne 0) { throw 'C# codec build failed' }
     & dotnet build (Join-Path $repoRoot 'server/ShitServer.csproj') -nologo -v quiet
     if ($LASTEXITCODE -ne 0) { throw 'C# server build failed' }
+    $udpProj = Join-Path $repoRoot 'tests/dotnet/UdpTest.csproj'
+    if (Test-Path -LiteralPath $udpProj) {
+        & dotnet test $udpProj -nologo
+        $udpExit = $LASTEXITCODE
+        Remove-Item (Join-Path $repoRoot 'tests/dotnet/bin'), (Join-Path $repoRoot 'tests/dotnet/obj') -Recurse -Force -ErrorAction SilentlyContinue
+        if ($udpExit -ne 0) { throw 'C# UdpTest failed' }
+    }
     Write-Host '  C#: BUILD PASS'
+}
+
+if ($py -and (Test-Path -LiteralPath (Join-Path $repoRoot 'tests/test_skeleton_python.py'))) {
+    & $py (Join-Path $repoRoot 'tests/test_skeleton_python.py')
+    if ($LASTEXITCODE -ne 0) { throw 'Python skeleton test failed' }
+}
+
+if ($luaBin -and (Test-Path -LiteralPath (Join-Path $repoRoot 'tests/test_lua_roundtrip.lua'))) {
+    & $luaBin (Join-Path $repoRoot 'tests/test_lua_roundtrip.lua')
+    if ($LASTEXITCODE -ne 0) { throw 'Lua roundtrip test failed' }
+}
+
+if (Test-Path -LiteralPath (Join-Path $repoRoot 'tests/test_win_interop.ps1')) {
+    & (Join-Path $repoRoot 'tests/test_win_interop.ps1')
+    if ($LASTEXITCODE -ne 0) { throw 'Windows interop test failed' }
 }
 
 Write-Host '[6/6] Conformance suite complete.'
