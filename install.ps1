@@ -1,6 +1,7 @@
 # SHIT v6.9 user-level installer. Copyright (c) 2026 r21d. Apache License, Version 2.0.
 # Usage: irm https://shit.r21d.com/install.ps1 | iex
 # Pure 7-bit ASCII. No administrator rights.
+# Do not prompt. This script is often the pipeline, so Read-Host would hang.
 $ErrorActionPreference = 'Stop'
 $utf8 = New-Object System.Text.UTF8Encoding $false
 $base = 'https://shit.r21d.com'
@@ -9,6 +10,29 @@ if (-not $homeDir) { $homeDir = $env:HOME }
 if (-not $homeDir) { throw 'HOME is not set' }
 $dir = Join-Path $homeDir '.shit-r21d'
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
+
+function Test-OnlyWindowsPowerShell5 {
+    if ($env:OS -ne 'Windows_NT') { return $false }
+    if ([int]$PSVersionTable.PSVersion.Major -ge 6) { return $false }
+    if (Get-Command -Name pwsh -ErrorAction SilentlyContinue) { return $false }
+    $known = @()
+    if ($env:ProgramFiles) { $known += (Join-Path $env:ProgramFiles 'PowerShell\7\pwsh.exe') }
+    $pf86 = ${env:ProgramFiles(x86)}
+    if ($pf86) { $known += (Join-Path $pf86 'PowerShell\7\pwsh.exe') }
+    if ($env:LOCALAPPDATA) { $known += (Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\pwsh.exe') }
+    foreach ($path in $known) {
+        if (Test-Path -LiteralPath $path) { return $false }
+    }
+    return $true
+}
+
+if (Test-OnlyWindowsPowerShell5) {
+    Write-Output 'You have only Windows PowerShell 5.1. It shipped in 2016, about 10 years ago.'
+    Write-Output 'SHIT works on 5.1 to the extent that 5.1 itself works.'
+    Write-Output 'To install current PowerShell, run this Microsoft command. Microsoft publishes it. r21d is not a Microsoft affiliate.'
+    Write-Output '  winget install --id Microsoft.PowerShell --source winget'
+    Write-Output 'https://learn.microsoft.com/en-us/powershell/scripting/install/install-powershell-on-windows'
+}
 
 $files = @(
     @{ Name = 'ShitCodec.psm1'; Url = ($base + '/codecs/pwsh/ShitCodec.psm1') },
@@ -23,7 +47,12 @@ foreach ($f in $files) {
 
 $cmd = @(
     '@echo off',
-    'powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0shit.ps1" %*'
+    'where pwsh >nul 2>&1',
+    'if %ERRORLEVEL%==0 (',
+    '  pwsh -NoProfile -File "%~dp0shit.ps1" %*',
+    ') else (',
+    '  powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0shit.ps1" %*',
+    ')'
 ) -join "`r`n"
 [System.IO.File]::WriteAllText((Join-Path $dir 'shit.cmd'), $cmd, $utf8)
 
@@ -65,4 +94,3 @@ $canon = $wire -replace "[\r\n]", ''
 if ($canon -ne $wire) { throw 'self-test emitted raw LF' }
 Write-Output 'Copyright (c) 2026 r21d. Licensed under the Apache License, Version 2.0. https://shit.r21d.com/ https://github.com/r21d/shit'
 Write-Output 'self-test ok DOC frame 12 UTF-8 bytes'
-Write-Output 'shit v6.9 (r21d) https://shit.r21d.com'
