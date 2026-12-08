@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <PublishAot>true</PublishAot>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>R21D.Shit.Server</RootNamespace>
+    <AssemblyName>shitserver</AssemblyName>
+    <Authors>r21d</Authors>
+    <Company>r21d</Company>
+    <Description>SHITSTORM Reference Server (shitserver) for Shorthand Implicative Text (SHIT) v6.9.</Description>
+    <Copyright>Copyright (c) 2026 r21d</Copyright>
+    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../codecs/csharp/R21D.Shit.csproj" />
+  </ItemGroup>
+</Project>

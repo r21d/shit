@@ -1,0 +1,167 @@
+{
+  "version": "6.9",
+  "bootstrap": {
+    "wire": "$shit#ver#!6.9¤$shit#name#!Shorthand·Implicative·Text¤$shit#boot#!1¤$shit#delim#row#!%A4¤$shit#delim#alias#!0x1E¤$shit#delim#spc#!%B7¤$shit#delim#nest#!@BYTES%21¤$shit#delim#close#!%A4%21¤$shit#rule#nl#!inert¤$shit#rule#inline#!preferred¤$shit#rule#depth#!leading·%23¤$shit#rule#esc#!%25,%23,%A4,%24,%21,%B7,%0A,%0D,%09,%1E,%40¤$shit#ai#!no·fences#no·prose#reply·inline·shit·only#ack=ok¤!",
+    "expected_utf8_bytes": 409,
+    "expected_directive_count": 13,
+    "expected_closed_inline": true
+  },
+  "compact_frames": [
+    {
+      "id": "quickstart_utf8_middot",
+      "path": "DOC",
+      "payload": "hello·world",
+      "use_rs": false,
+      "expected_utf8_bytes": 12,
+      "expected_wire_hex": "24444f432331322168656c6c6fc2b7776f726c64c2a4"
+    },
+    {
+      "id": "multibyte_emoji_cjk",
+      "path": "MSG",
+      "payload": "café·🚀·日本語",
+      "use_rs": false,
+      "expected_utf8_bytes": 22,
+      "expected_wire_hex": "244d534723323221636166c3a9c2b7f09f9a80c2b7e697a5e69cace8aa9ec2a4"
+    },
+    {
+      "id": "binary_rs_0x1e",
+      "path": "BIN",
+      "payload": "k1#v1\u001ek2#v2\u001e",
+      "use_rs": true,
+      "expected_utf8_bytes": 12,
+      "expected_wire_hex": "2442494e233132216b312376311e6b322376321e1e"
+    }
+  ],
+  "cell_escapes": [
+    {
+      "id": "single_pass_symbols",
+      "raw": "100% #1 $5 !ok ¤end ·dot\r\n\t\u001e",
+      "wire": "100%25·%231·%245·%21ok·%A4end·%B7dot%0D%0A%09%1E"
+    },
+    {
+      "id": "scoped_at_literal",
+      "raw": "user@r21d.com",
+      "wire": "user@r21d.com"
+    },
+    {
+      "id": "scoped_at_ambiguous",
+      "raw": "@12!not-a-frame",
+      "wire": "%4012%21not-a-frame"
+    },
+    {
+      "id": "non_recursive_percent_decode_only",
+      "wire": "%2523",
+      "expected_raw": "%23"
+    },
+    {
+      "id": "shortcut_and_pct_utf8_decode_only",
+      "wire": "%C2%B7%B7%C2%A4%A4%F0%9F%9A%80",
+      "expected_raw": "··¤¤🚀"
+    }
+  ],
+  "streams": [
+    {
+      "id": "16_1_warm_bare_kv",
+      "mode": "kv",
+      "wire": "host#api.r21d.com¤port#8443¤tls#1¤",
+      "expected_pairs": [["host", "api.r21d.com"], ["port", "8443"], ["tls", "1"]]
+    },
+    {
+      "id": "16_2_strict_wire_bytes_29",
+      "mode": "kv",
+      "wire": "$shit#ver#!6.9¤$shit#wire#bytes#!29¤status#ok¤msg#hello·world¤",
+      "expected_pairs": [["status", "ok"], ["msg", "hello world"]]
+    },
+    {
+      "id": "16_3_multibyte_wire_bytes_30",
+      "mode": "kv",
+      "wire": "$shit#ver#!6.9¤$shit#wire#bytes#!30¤label#café·🚀·日本語¤",
+      "expected_pairs": [["label", "café 🚀 日本語"]]
+    },
+    {
+      "id": "inert_newlines_wrapped",
+      "mode": "kv",
+      "wire": "$shit#ver#!6.9¤a#1¤b#2\r\n¤c\n#3¤\r\n",
+      "expected_pairs": [["a", "1"], ["b", "2"], ["c", "3"]]
+    },
+    {
+      "id": "16_5_opaque_nest_22",
+      "mode": "rows",
+      "wire": "$shit#ver#!6.9¤env#@22!$shit#ver#!6.9¤ok#1¤#done¤",
+      "expected_rows": [
+        {"depth": 0, "cells": ["env", "$shit#ver#!6.9¤ok#1¤", "done"], "opaque_indices": [1]}
+      ]
+    },
+    {
+      "id": "inline_hard_close_prose_tail",
+      "mode": "rows",
+      "wire": "$shit#ver#!6.9¤status#ok#ms#12¤! trailing prose ignored",
+      "expected_closed_inline": true,
+      "expected_rows": [
+        {"depth": 0, "cells": ["status", "ok", "ms", "12"], "opaque_indices": []}
+      ]
+    },
+    {
+      "id": "16_8_binary_rs_wire_bytes_12",
+      "mode": "kv",
+      "wire_hex": "2473686974237665722321362e391e2473686974237769726523616c6961732321307831451e24736869742377697265236279746573232131321e6b312376311e6b322376321e",
+      "expected_pairs": [["k1", "v1"], ["k2", "v2"]]
+    }
+  ],
+  "tabular": [
+    {
+      "id": "empty_leading_cells",
+      "columns": ["c0", "c1", "c2"],
+      "rows": [["", "v1", "v2"], ["x", "", "z"]],
+      "expected_wire": "$shit#ver#!6.9¤$shit#codec#tab#!6.9¤c0#c1#c2¤#v1#v2¤x##z¤"
+    }
+  ],
+  "json": [
+    {
+      "id": "16_6_worked_json",
+      "json": "{\"service\":\"gateway\",\"ok\":true,\"empty\":{},\"tags\":[\"a b\",null,42]}",
+      "expected_wire": "$shit#ver#!6.9¤$shit#codec#json#!6.9¤o:¤#service#s:gateway¤#ok#b:1¤#empty#o:¤#tags#a:¤##s:a·b¤##0:¤##n:42¤"
+    },
+    {
+      "id": "complex_json_types_and_escapes",
+      "json": "{\"str\":\"100% #1 $5 !ok ¤ · \\n\\t@r21d @5!x\",\"num\":-3.5,\"exp\":1e6,\"boolF\":false,\"arr\":[[],{\"k\":\"v\"}],\"emptyStr\":\"\",\"emptyArr\":[]}",
+      "expected_wire": "$shit#ver#!6.9¤$shit#codec#json#!6.9¤o:¤#str#s:100%25·%231·%245·%21ok·%A4·%B7·%0A%09@r21d·@5%21x¤#num#n:-3.5¤#exp#n:1e6¤#boolF#b:0¤#arr#a:¤##a:¤##o:¤###k#s:v¤#emptyStr#s:¤#emptyArr#a:¤"
+    }
+  ],
+  "xml": [
+    {
+      "id": "16_7_worked_xml",
+      "xml": "<doc lang=\"en\"><p>Hello <b>world</b>!</p></doc>",
+      "expected_wire": "$shit#ver#!6.9¤$shit#codec#xml#!6.9¤$sym#0#!doc¤$sym#1#!lang¤$sym#2#!p¤$sym#3#!b¤E#0#1=en¤#E#2¤##T#Hello·¤##E#3¤###T#world¤##T#%21¤"
+    },
+    {
+      "id": "complex_xml_ns_comment_cdata_pi",
+      "xml": "<ns:root xmlns:ns=\"https://r21d.com?a=1&amp;b=2\" empty=\"\"><!--hi #¤--><ns:txt>a &lt; b &amp; c</ns:txt><![CDATA[raw <tag> #¤$!]]><?proc k=1 v=\"2\"?><leaf/></ns:root>",
+      "expected_wire": "$shit#ver#!6.9¤$shit#codec#xml#!6.9¤$sym#0#!ns:root¤$sym#1#!xmlns:ns¤$sym#2#!empty¤$sym#3#!ns:txt¤$sym#4#!leaf¤E#0#1=https://r21d.com?a=1&b=2#2=¤#C#hi·%23%A4¤#E#3¤##T#a·<·b·&·c¤#D#raw·<tag>·%23%A4%24%21¤#P#proc#k=1·v=\"2\"¤#E#4¤"
+    }
+  ],
+  "sanitizer": [
+    {
+      "id": "markdown_fence_space_and_wire_bytes",
+      "dirty": "Sure:\n```shit\n$shit#ver#!6.9¤$shit#wire#bytes#!28¤status#ok¤msg#hello world¤!\n```\nThanks!",
+      "expected": "$shit#ver#!6.9¤$shit#wire#bytes#!29¤status#ok¤msg#hello·world¤!"
+    },
+    {
+      "id": "recalc_opaque_utf16_miscount",
+      "dirty": "$shit#ver#!6.9¤env#@20!$shit#ver#!6.9¤ok#1¤#done¤!",
+      "expected": "$shit#ver#!6.9¤env#@22!$shit#ver#!6.9¤ok#1¤#done¤!"
+    }
+  ],
+  "negative": [
+    {"id": "depth_jump_plus_2", "op": "tree", "wire": "a¤##b¤", "error": "DepthJump"},
+    {"id": "unsupported_req_fail_closed", "op": "stream", "wire": "$shit#req#!unknown@9.9¤a#b¤", "error": "UnsupportedRequirement"},
+    {"id": "raw_space_in_strict_cell", "op": "stream", "wire": "a#hello world¤", "error": "Decode"},
+    {"id": "raw_dollar_in_data_cell", "op": "stream", "wire": "a#bad$sigil¤", "error": "Decode"},
+    {"id": "raw_bang_in_data_cell", "op": "stream", "wire": "a#bad!sigil¤", "error": "Decode"},
+    {"id": "malformed_percent_escape", "op": "stream", "wire": "a#%ZZ¤", "error": "Decode"},
+    {"id": "truncated_wire_bytes", "op": "stream", "wire": "$shit#wire#bytes#!10¤abc¤", "error": "Framing"},
+    {"id": "wire_bytes_non_terminator", "op": "stream", "wire": "$shit#wire#bytes#!4¤abc¤", "error": "Framing"},
+    {"id": "opaque_missing_delimiter", "op": "stream", "wire": "a#@2!hix¤", "error": "Framing"},
+    {"id": "double_term_single_frame", "op": "frame", "wire": "$DOC#12!hello·world¤¤", "error": "Framing"}
+  ]
+}

@@ -1,0 +1,1144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SHIT v6.9 Protocol Workbench</title>
+<meta name="description" content="Interactive wire codec, parser, JSON/XML bijective converter, and specification explorer for Shorthand Implicative Text (SHIT / $#!¤) v6.9.">
+<meta property="og:title" content="SHIT v6.9 Protocol Workbench">
+<meta property="og:description" content="Interactive wire codec, parser, JSON/XML bijective converter, and specification explorer for Shorthand Implicative Text (SHIT / $#!¤) v6.9.">
+<script type="application/x-shit" id="shit-bootstrap">$shit#ver#!6.9¤$shit#name#!Shorthand·Implicative·Text¤$shit#boot#!1¤$shit#delim#row#!%A4¤$shit#delim#alias#!0x1E¤$shit#delim#spc#!%B7¤$shit#delim#nest#!@BYTES%21¤$shit#delim#close#!%A4%21¤$shit#rule#nl#!inert¤$shit#rule#inline#!preferred¤$shit#rule#depth#!leading·%23¤$shit#rule#esc#!%25,%23,%A4,%24,%21,%B7,%0A,%0D,%09,%1E,%40¤$shit#ai#!no·fences#no·prose#reply·inline·shit·only#ack=ok¤!</script>
+<style>
+  :root {
+    --bg: #0c0e12;
+    --panel: #141820;
+    --panel2: #1b212c;
+    --border: #2a3242;
+    --text: #e6ebf2;
+    --muted: #93a0b4;
+    --accent: #4fd1c5;
+    --accent2: #f6ad55;
+    --ok: #68d391;
+    --err: #fc8181;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    --sans: system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    line-height: 1.55;
+    overflow-x: hidden;
+  }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 28px 20px 64px; }
+  header {
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 24px;
+    margin-bottom: 28px;
+  }
+  .badge {
+    display: inline-block;
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--accent);
+    background: rgba(79, 209, 197, 0.1);
+    border: 1px solid rgba(79, 209, 197, 0.35);
+    padding: 3px 8px;
+    border-radius: 4px;
+    margin-bottom: 10px;
+  }
+  h1 {
+    margin: 6px 0 10px;
+    font-size: clamp(24px, 4vw, 34px);
+    letter-spacing: -0.02em;
+    line-height: 1.2;
+  }
+  h1 code {
+    color: var(--accent2);
+    font-family: var(--mono);
+    font-weight: 700;
+  }
+  .lead {
+    color: var(--muted);
+    font-size: 15.5px;
+    max-width: 820px;
+    margin: 0 0 18px;
+  }
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+    gap: 10px;
+    margin: 18px 0 0;
+  }
+  .stat {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 12px 14px;
+  }
+  .stat .num {
+    font-family: var(--mono);
+    font-size: 20px;
+    font-weight: 700;
+    color: var(--accent);
+  }
+  .stat .lbl {
+    font-size: 12px;
+    color: var(--muted);
+  }
+  section { margin-top: 34px; }
+  h2 {
+    font-size: 19px;
+    margin: 0 0 12px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid var(--border);
+  }
+  .seed-box {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 14px;
+  }
+  .seed-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-bottom: 8px;
+    font-size: 12.5px;
+    color: var(--muted);
+    font-family: var(--mono);
+  }
+  .seed-wire {
+    font-family: var(--mono);
+    font-size: 12.5px;
+    word-break: break-all;
+    color: var(--text);
+    background: #090b0f;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 10px 12px;
+    user-select: all;
+  }
+  button {
+    font-family: var(--mono);
+    font-size: 12px;
+    background: var(--panel2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 6px 12px;
+    cursor: pointer;
+    transition: border-color 0.12s ease, color 0.12s ease;
+  }
+  button:hover { border-color: var(--accent); color: var(--accent); }
+  button.active {
+    background: rgba(79, 209, 197, 0.14);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  button.accent {
+    border-color: rgba(104, 211, 145, 0.45);
+    color: var(--ok);
+  }
+  button.accent:hover {
+    border-color: var(--ok);
+    background: rgba(104, 211, 145, 0.12);
+  }
+  .sigils {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+  }
+  @media (max-width: 760px) { .sigils { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 500px) { .sigils { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 12px 14px;
+  }
+  .glyph {
+    font-family: var(--mono);
+    font-size: 22px;
+    font-weight: 700;
+    color: var(--accent2);
+    margin-bottom: 4px;
+  }
+  .card .title { font-weight: 600; font-size: 14px; margin-bottom: 4px; }
+  .card .desc { font-size: 13px; color: var(--muted); }
+  .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+  .storm-bar {
+    display: none;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 10px;
+    padding: 10px 12px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .storm-bar.visible { display: flex; }
+  .storm-aot {
+    width: 100%;
+    font-size: 11.5px;
+    color: var(--accent2);
+    word-break: break-all;
+    background: #090b0f;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 7px 9px;
+  }
+  .play-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+  @media (max-width: 760px) { .play-grid { grid-template-columns: 1fr; } }
+  .pane {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+  }
+  .pane-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--muted);
+  }
+  textarea {
+    width: 100%;
+    min-height: 156px;
+    background: #090b0f;
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 10px;
+    font-family: var(--mono);
+    font-size: 12.5px;
+    line-height: 1.45;
+    resize: vertical;
+  }
+  .status {
+    font-family: var(--mono);
+    font-size: 12px;
+    min-height: 18px;
+    margin-top: 8px;
+    word-break: break-word;
+  }
+  .status.ok { color: var(--ok); }
+  .status.err { color: var(--err); }
+  .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  .svg-wrap {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 14px;
+    overflow-x: auto;
+    margin-bottom: 14px;
+  }
+  .svg-wrap svg { display: block; max-width: none; }
+  .table-wrap {
+    overflow-x: auto;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--panel);
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-family: var(--mono);
+    font-size: 12.5px;
+    min-width: 560px;
+  }
+  th, td {
+    padding: 9px 10px;
+    border-bottom: 1px solid var(--border);
+    text-align: left;
+  }
+  tbody tr:last-child td { border-bottom: none; }
+  th { color: var(--muted); background: var(--panel2); }
+  td.num, th.num { text-align: right; }
+  tr.hl td { color: var(--accent); font-weight: 700; }
+  footer {
+    margin-top: 42px;
+    padding-top: 16px;
+    border-top: 1px solid var(--border);
+    color: var(--muted);
+    font-size: 12.5px;
+    font-family: var(--mono);
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="badge">SHIT-SPEC-6.9 | Apache-2.0 | Zero Dependencies</div>
+    <h1>Shorthand Implicative Text <code>$#!¤</code></h1>
+    <p class="lead">
+      A single-line, zero-newline, collision-free wire format for passing structured data,
+      zero-closing-tag trees, bijective JSON and XML, and multiplexed live tool streams
+      (SHITSTORM) through CLIs, logs, pipes, URLs, and AI turns without Markdown code fences
+      or backslash escapes. Static, self-contained, and exact on UTF-8 byte boundaries.
+    </p>
+    <div class="stats">
+      <div class="stat"><div class="num">-51.7%</div><div class="lbl">Wire bytes vs. pretty JSON</div></div>
+      <div class="stat"><div class="num">-40.9%</div><div class="lbl">cl100k_base tokens vs. pretty JSON</div></div>
+      <div class="stat"><div class="num">0</div><div class="lbl">Raw newlines on canonical wire</div></div>
+      <div class="stat"><div class="num">5 + 1</div><div class="lbl">Codecs (C#, PS, TS, Py, Lua) + shitserver</div></div>
+    </div>
+  </header>
+
+  <section>
+    <h2>1. Paste This Into Any AI or Parser (409-Byte Bootstrap Seed)</h2>
+    <div class="seed-box">
+      <div class="seed-head">
+        <span>BOOTSTRAP.shit (<span id="seedBytes">409</span> UTF-8 bytes, 0 raw newlines, embedded in &lt;head&gt;)</span>
+        <button id="copySeedBtn" type="button">Copy Seed</button>
+      </div>
+      <div id="seedWire" class="seed-wire"></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>2. The Wire Law in 30 Seconds</h2>
+    <div class="sigils">
+      <div class="card">
+        <div class="glyph">$</div>
+        <div class="title">Directive Root</div>
+        <div class="desc">Opens contextual headers at column 0: $shit#ver#!6.9¤, $shit#codec#json#!6.9¤. Bare rows are valid when warm.</div>
+      </div>
+      <div class="card">
+        <div class="glyph">#</div>
+        <div class="title">Column and Tree Depth</div>
+        <div class="desc">Splits cells horizontally. Leading # count at row start equals 0-indexed tree depth. Zero closing tags.</div>
+      </div>
+      <div class="card">
+        <div class="glyph">!</div>
+        <div class="title">Binder, Nest, Close</div>
+        <div class="desc">Binds directive values (#!), prefixes opaque byte nests (@BYTES!), and hard-closes inline prose spans (¤!).</div>
+      </div>
+      <div class="card">
+        <div class="glyph">¤ / 0x1E</div>
+        <div class="title">Sole Row Delimiter</div>
+        <div class="desc">Logical newline (single ¤ per row, never ¤¤). Physical CR/LF do nothing and are stripped before tokenization.</div>
+      </div>
+      <div class="card">
+        <div class="glyph">·</div>
+        <div class="title">Visible Space (U+00B7)</div>
+        <div class="desc">Replaces ASCII 0x20 on canonical wire so payloads survive CLI arguments, logs, and chat turns unbroken.</div>
+      </div>
+      <div class="card">
+        <div class="glyph">%XX</div>
+        <div class="title">Single-Pass Escapes</div>
+        <div class="desc">% first on encode, % last on decode. Zero ~ anywhere. Zero \ escapes. Literal @ stays raw unless ^@[0-9]+!.</div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>3. Live Interactive Playground (Pure Vanilla JS, Exact UTF-8 Byte Slicing)</h2>
+    <div class="tabs" role="tablist" aria-label="Playground Modes">
+      <button type="button" class="tab-btn active" data-mode="json">JSON &lt;-&gt; SHIT</button>
+      <button type="button" class="tab-btn" data-mode="xml">XML &lt;-&gt; SHIT</button>
+      <button type="button" class="tab-btn" data-mode="frame">Compact Frame ($PATH#SIZE!)</button>
+      <button type="button" class="tab-btn" data-mode="sanitize">Boundary Sanitizer</button>
+      <button type="button" class="tab-btn" data-mode="storm">SHITSTORM Live</button>
+    </div>
+    <div id="stormBar" class="storm-bar">
+      <span>AOT Handshake (paid once at cold start):</span>
+      <button type="button" class="storm-preset" data-preset="read">Warm @37! fs.read</button>
+      <button type="button" class="storm-preset" data-preset="patch">Async fs.patch stream</button>
+      <button type="button" class="storm-preset" data-preset="echo">Echo stream</button>
+      <button type="button" class="storm-preset" data-preset="ping">Ping / Pong</button>
+      <div id="stormAotWire" class="storm-aot"></div>
+    </div>
+    <div class="play-grid">
+      <div class="pane">
+        <div class="pane-head">
+          <span id="leftLabel">Source JSON</span>
+          <span id="leftMeta">0 bytes</span>
+        </div>
+        <textarea id="leftInput" spellcheck="false" aria-label="Left editor"></textarea>
+        <div class="actions">
+          <button id="toShitBtn" type="button">Encode -&gt; SHIT</button>
+          <button id="resetBtn" type="button">Load Worked Example</button>
+        </div>
+      </div>
+      <div class="pane">
+        <div class="pane-head">
+          <span id="rightLabel">Canonical Inline SHIT v6.9</span>
+          <span id="rightMeta">0 bytes</span>
+        </div>
+        <textarea id="rightInput" spellcheck="false" aria-label="Right editor"></textarea>
+        <div class="actions">
+          <button id="fromShitBtn" type="button">&lt;- Decode SHIT</button>
+          <button id="copyRightBtn" type="button">Copy Wire</button>
+        </div>
+      </div>
+    </div>
+    <div id="playStatus" class="status ok">Ready.</div>
+  </section>
+
+  <section>
+    <h2>4. Architecture and SHITSTORM AOT/JIT Flow</h2>
+    <div class="svg-wrap">
+      <svg viewBox="0 0 980 280" width="980" height="280" xmlns="http://www.w3.org/2000/svg" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="12">
+        <rect x="0" y="0" width="980" height="280" fill="#0c0e12" rx="6"/>
+        <text x="16" y="24" fill="#93a0b4" font-size="13" font-weight="bold">SHIT v6.9 Wire and SHITSTORM Stack</text>
+
+        <rect x="16" y="42" width="180" height="86" fill="#141820" stroke="#2a3242" rx="5"/>
+        <text x="28" y="64" fill="#f6ad55" font-weight="bold">Ingress / Edge</text>
+        <text x="28" y="84" fill="#e6ebf2">LLM / CLI / Pipe</text>
+        <text x="28" y="104" fill="#93a0b4">Boundary Sanitizer</text>
+        <text x="28" y="119" fill="#93a0b4">(fences, bytes, space)</text>
+
+        <rect x="236" y="42" width="215" height="196" fill="#141820" stroke="#4fd1c5" rx="5"/>
+        <text x="248" y="64" fill="#4fd1c5" font-weight="bold">Core Wire v6.9</text>
+        <rect x="248" y="76" width="191" height="30" fill="#1b212c" stroke="#2a3242" rx="3"/>
+        <text x="258" y="95" fill="#e6ebf2">Inert CR/LF Strip (UTF-8)</text>
+        <rect x="248" y="114" width="191" height="30" fill="#1b212c" stroke="#2a3242" rx="3"/>
+        <text x="258" y="133" fill="#e6ebf2">Lexer ($ # ! ¤ 0x1E · %)</text>
+        <rect x="248" y="152" width="191" height="30" fill="#1b212c" stroke="#2a3242" rx="3"/>
+        <text x="258" y="171" fill="#e6ebf2">Opaque Slice (@BYTES!)</text>
+        <rect x="248" y="190" width="191" height="30" fill="#1b212c" stroke="#2a3242" rx="3"/>
+        <text x="258" y="209" fill="#e6ebf2">Depth Stack (leading #)</text>
+
+        <rect x="491" y="42" width="220" height="196" fill="#141820" stroke="#2a3242" rx="5"/>
+        <text x="503" y="64" fill="#f6ad55" font-weight="bold">Lockstep v6.9 Profiles</text>
+        <text x="503" y="92" fill="#e6ebf2">$shit#codec#kv#!6.9¤</text>
+        <text x="503" y="118" fill="#e6ebf2">$shit#codec#tab#!6.9¤</text>
+        <text x="503" y="144" fill="#e6ebf2">$shit#codec#json#!6.9¤</text>
+        <text x="503" y="170" fill="#e6ebf2">$shit#codec#xml#!6.9¤</text>
+        <text x="503" y="200" fill="#68d391" font-weight="bold">$shit#codec#storm#!6.9¤</text>
+        <text x="503" y="218" fill="#93a0b4">(sync/async tools + sub)</text>
+
+        <rect x="751" y="42" width="213" height="196" fill="#141820" stroke="#2a3242" rx="5"/>
+        <text x="763" y="64" fill="#4fd1c5" font-weight="bold">Codecs and Runtime</text>
+        <text x="763" y="90" fill="#e6ebf2">C# R21D.Shit (Span/AOT)</text>
+        <text x="763" y="112" fill="#e6ebf2">PowerShell (5.1 / 7+)</text>
+        <text x="763" y="134" fill="#e6ebf2">TypeScript (zero deps)</text>
+        <text x="763" y="156" fill="#e6ebf2">Python 3 (zero deps)</text>
+        <text x="763" y="178" fill="#e6ebf2">Lua 5.1-5.4 / LuaJIT</text>
+        <rect x="763" y="194" width="189" height="32" fill="#1b212c" stroke="#68d391" rx="3"/>
+        <text x="773" y="214" fill="#68d391">shitserver (AOT + JIT)</text>
+
+        <line x1="196" y1="85" x2="236" y2="85" stroke="#4fd1c5" stroke-width="2"/>
+        <polygon points="236,85 228,81 228,89" fill="#4fd1c5"/>
+        <line x1="451" y1="140" x2="491" y2="140" stroke="#4fd1c5" stroke-width="2"/>
+        <polygon points="491,140 483,136 483,144" fill="#4fd1c5"/>
+        <line x1="711" y1="210" x2="763" y2="210" stroke="#68d391" stroke-width="2"/>
+        <polygon points="763,210 755,206 755,214" fill="#68d391"/>
+        <text x="16" y="264" fill="#93a0b4">AOT: static capabilities + $sym interning at handshake.  JIT: warm bare call / chunk / ok / err / ev rows with zero header tax.</text>
+      </svg>
+    </div>
+
+    <div class="svg-wrap">
+      <svg viewBox="0 0 980 250" width="980" height="250" xmlns="http://www.w3.org/2000/svg" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="12">
+        <rect x="0" y="0" width="980" height="250" fill="#0c0e12" rx="6"/>
+        <text x="16" y="24" fill="#93a0b4" font-size="13" font-weight="bold">SHITSTORM Sequence (AOT Handshake -&gt; Warm JIT Sync and Async Stream)</text>
+
+        <rect x="30" y="38" width="170" height="28" fill="#1b212c" stroke="#4fd1c5" rx="4"/>
+        <text x="48" y="56" fill="#e6ebf2">SHIT Code Assist</text>
+        <line x1="115" y1="66" x2="115" y2="236" stroke="#2a3242" stroke-dasharray="4 4"/>
+
+        <rect x="780" y="38" width="170" height="28" fill="#1b212c" stroke="#68d391" rx="4"/>
+        <text x="802" y="56" fill="#68d391">shitserver (AOT)</text>
+        <line x1="865" y1="66" x2="865" y2="236" stroke="#2a3242" stroke-dasharray="4 4"/>
+
+        <line x1="865" y1="92" x2="115" y2="92" stroke="#f6ad55" stroke-width="1.5"/>
+        <polygon points="115,92 123,88 123,96" fill="#f6ad55"/>
+        <text x="135" y="86" fill="#f6ad55">AOT: $shit#ver#!6.9¤$shit#codec#storm#!6.9¤$sym#0#!fs.read¤cap#tool#0#fs.read¤</text>
+
+        <line x1="115" y1="126" x2="865" y2="126" stroke="#4fd1c5" stroke-width="1.5"/>
+        <polygon points="865,126 857,122 857,130" fill="#4fd1c5"/>
+        <text x="135" y="120" fill="#e6ebf2">JIT sync:  call#r1#0#@37!o:¤#path#s:src/main.cs¤#line#n:42¤¤</text>
+
+        <line x1="865" y1="156" x2="115" y2="156" stroke="#68d391" stroke-width="1.5"/>
+        <polygon points="115,156 123,152 123,160" fill="#68d391"/>
+        <text x="135" y="150" fill="#68d391">reply:     ok#r1#status=200¤</text>
+
+        <line x1="115" y1="188" x2="865" y2="188" stroke="#4fd1c5" stroke-width="1.5"/>
+        <polygon points="865,188 857,184 857,192" fill="#4fd1c5"/>
+        <text x="135" y="182" fill="#e6ebf2">JIT async: call#r2#1#path=src/main.cs¤</text>
+
+        <line x1="865" y1="220" x2="115" y2="220" stroke="#68d391" stroke-width="1.5"/>
+        <polygon points="115,220 123,216 123,224" fill="#68d391"/>
+        <text x="135" y="214" fill="#68d391">stream:    chunk#r2#0#using·R21D.Shit;¤chunk#r2#1#var·ok·=·true;¤ok#r2#done¤!</text>
+      </svg>
+    </div>
+  </section>
+
+  <section>
+    <h2>5. Benchmarks (50 Rows, 200 Iters, cl100k_base)</h2>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Format</th>
+            <th class="num">Wire Bytes</th>
+            <th class="num">Raw LF</th>
+            <th class="num">Tokens (cl100k)</th>
+            <th class="num">Serialize (ops/s)</th>
+            <th class="num">Parse (ops/s)</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr class="hl">
+            <td>SHIT (inline)</td>
+            <td class="num">4,345</td>
+            <td class="num">0</td>
+            <td class="num">2,076</td>
+            <td class="num">4,852.0</td>
+            <td class="num">4,204.6</td>
+          </tr>
+          <tr>
+            <td>JSON (minified)</td>
+            <td class="num">6,887</td>
+            <td class="num">0</td>
+            <td class="num">2,465</td>
+            <td class="num">11,938.4</td>
+            <td class="num">20,902.1</td>
+          </tr>
+          <tr>
+            <td>JSON (pretty)</td>
+            <td class="num">8,988</td>
+            <td class="num">401</td>
+            <td class="num">3,514</td>
+            <td class="num">3,282.9</td>
+            <td class="num">20,268.6</td>
+          </tr>
+          <tr>
+            <td>XML (minified)</td>
+            <td class="num">9,117</td>
+            <td class="num">0</td>
+            <td class="num">3,322</td>
+            <td class="num">2,398.7</td>
+            <td class="num">7,069.3</td>
+          </tr>
+          <tr>
+            <td>XML (pretty)</td>
+            <td class="num">10,918</td>
+            <td class="num">401</td>
+            <td class="num">4,123</td>
+            <td class="num">1,922.8</td>
+            <td class="num">5,548.2</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <footer>
+    Copyright (c) 2026 r21d. Licensed under the Apache License, Version 2.0.
+    Static repo artifacts: BOOTSTRAP.shit, SPEC.txt, README.txt, llms.txt, NOTICE, TRADEMARKS.txt,
+    codecs/ (csharp, pwsh, ts, python, lua), server/ (ShitServer.cs), conformance/vectors.json.
+  </footer>
+</div>
+
+<script>
+(() => {
+  const ROW_SEP = "\u00a4";
+  const VIS_SPACE = "\u00b7";
+  const enc = new TextEncoder();
+  const dec = new TextDecoder("utf-8", { fatal: true });
+
+  const utf8Len = (s) => enc.encode(s).length;
+
+  function stripInertBytes(str) {
+    const raw = enc.encode(str);
+    let start = 0;
+    if (raw.length >= 3 && raw[0] === 0xef && raw[1] === 0xbb && raw[2] === 0xbf) start = 3;
+    const out = new Uint8Array(raw.length - start);
+    let w = 0;
+    for (let i = start; i < raw.length; i++) {
+      const b = raw[i];
+      if (b !== 0x0a && b !== 0x0d) out[w++] = b;
+    }
+    return out.subarray(0, w);
+  }
+
+  function escapeCell(raw) {
+    if (!raw) return "";
+    let out = "", i = 0;
+    if (/^@[0-9]+!/.test(raw)) { out += "%40"; i = 1; }
+    for (; i < raw.length; i++) {
+      const ch = raw[i], c = raw.charCodeAt(i);
+      if (ch === "%") out += "%25";
+      else if (ch === " ") out += VIS_SPACE;
+      else if (ch === VIS_SPACE) out += "%B7";
+      else if (ch === "#") out += "%23";
+      else if (ch === ROW_SEP) out += "%A4";
+      else if (ch === "$") out += "%24";
+      else if (ch === "!") out += "%21";
+      else if (ch === "\r") out += "%0D";
+      else if (ch === "\n") out += "%0A";
+      else if (ch === "\t") out += "%09";
+      else if (c === 0x1e) out += "%1E";
+      else if (c <= 0x1f || c === 0x7f) out += "%" + c.toString(16).toUpperCase().padStart(2, "0");
+      else out += ch;
+    }
+    return out;
+  }
+
+  function unescapeCellBytes(raw) {
+    dec.decode(raw);
+    let out = "";
+    const buf = [];
+    const flush = () => { if (buf.length) { out += dec.decode(new Uint8Array(buf)); buf.length = 0; } };
+    const isHex = (b) => (b >= 48 && b <= 57) || (b >= 65 && b <= 70) || (b >= 97 && b <= 102);
+    const hexV = (b) => b <= 57 ? b - 48 : b <= 70 ? b - 55 : b - 87;
+    const pending = () => {
+      for (let back = 0; back < 3 && back < buf.length; back++) {
+        const b = buf[buf.length - 1 - back];
+        if ((b & 0xc0) !== 0x80) {
+          const exp = b >= 0xc2 && b <= 0xdf ? 2 : b >= 0xe0 && b <= 0xef ? 3 : b >= 0xf0 && b <= 0xf4 ? 4 : 0;
+          return exp > back + 1 ? exp - (back + 1) : 0;
+        }
+      }
+      return 0;
+    };
+    for (let i = 0; i < raw.length;) {
+      const b = raw[i];
+      if (b === 0xc2 && raw[i + 1] === 0xb7) { flush(); out += " "; i += 2; continue; }
+      if (b === 0x25) {
+        if (i + 2 < raw.length && isHex(raw[i + 1]) && isHex(raw[i + 2])) {
+          const v = (hexV(raw[i + 1]) << 4) | hexV(raw[i + 2]);
+          if (pending() > 0 && v >= 0x80 && v <= 0xbf) buf.push(v);
+          else if (v === 0xb7) { flush(); out += VIS_SPACE; }
+          else if (v === 0xa4) { flush(); out += ROW_SEP; }
+          else buf.push(v);
+          i += 3; continue;
+        }
+        throw new Error("malformed percent escape");
+      }
+      if (b === 0x20 || b <= 0x1f || b === 0x7f || b === 0x21 || b === 0x24) {
+        throw new Error("forbidden raw byte 0x" + b.toString(16).toUpperCase());
+      }
+      buf.push(b); i++;
+    }
+    flush();
+    return out;
+  }
+
+  function rowSepLenAt(buf, pos, end) {
+    if (pos < end && buf[pos] === 0x1e) return 1;
+    if (pos + 1 < end && buf[pos] === 0xc2 && buf[pos + 1] === 0xa4) return 2;
+    return 0;
+  }
+
+  function parseStream(wire) {
+    const buf = stripInertBytes(wire);
+    const rawRows = [];
+    const directives = [];
+    const symbols = new Map();
+    let closedInline = false;
+
+    const parseRegion = (start, end) => {
+      let pos = start;
+      while (pos < end) {
+        const emptySep = rowSepLenAt(buf, pos, end);
+        if (emptySep > 0) {
+          pos += emptySep;
+          if (pos < end && buf[pos] === 0x21) { closedInline = true; return pos + 1; }
+          continue;
+        }
+        let leading = 0;
+        while (pos < end && buf[pos] === 0x23) { leading++; pos++; }
+        const rawCells = [];
+        let rowDone = false;
+        const sepAtHead = rowSepLenAt(buf, pos, end);
+        if (sepAtHead > 0) {
+          pos += sepAtHead;
+          rawCells.push({ opaque: false, slice: buf.subarray(0, 0) });
+          rowDone = true;
+        }
+        while (!rowDone) {
+          if (pos >= end) throw new Error("unterminated row");
+          let handledOpaque = false;
+          if (buf[pos] === 0x40) {
+            let dPos = pos + 1;
+            while (dPos < end && buf[dPos] >= 0x30 && buf[dPos] <= 0x39) dPos++;
+            if (dPos > pos + 1 && dPos < end && buf[dPos] === 0x21) {
+              const opLen = Number(dec.decode(buf.subarray(pos + 1, dPos)));
+              const pStart = dPos + 1;
+              const pEnd = pStart + opLen;
+              if (pEnd > end) throw new Error("truncated @" + opLen + "! opaque cell");
+              const slice = buf.subarray(pStart, pEnd);
+              dec.decode(slice);
+              rawCells.push({ opaque: true, slice });
+              handledOpaque = true;
+              pos = pEnd;
+              if (pos >= end) throw new Error("missing delimiter after @" + opLen + "!");
+              if (buf[pos] === 0x23) {
+                pos++;
+                const sepTrail = rowSepLenAt(buf, pos, end);
+                if (sepTrail > 0) {
+                  rawCells.push({ opaque: false, slice: buf.subarray(0, 0) });
+                  pos += sepTrail;
+                  rowDone = true;
+                }
+              } else {
+                const sepAfter = rowSepLenAt(buf, pos, end);
+                if (sepAfter > 0) { pos += sepAfter; rowDone = true; }
+                else throw new Error("invalid byte after @" + opLen + "! opaque cell");
+              }
+            }
+          }
+          if (!handledOpaque) {
+            const cStart = pos;
+            while (true) {
+              if (pos >= end) throw new Error("unterminated row");
+              if (buf[pos] === 0x23) {
+                rawCells.push({ opaque: false, slice: buf.subarray(cStart, pos) });
+                pos++;
+                const sepTrail = rowSepLenAt(buf, pos, end);
+                if (sepTrail > 0) {
+                  rawCells.push({ opaque: false, slice: buf.subarray(0, 0) });
+                  pos += sepTrail;
+                  rowDone = true;
+                }
+                break;
+              }
+              const sepHere = rowSepLenAt(buf, pos, end);
+              if (sepHere > 0) {
+                rawCells.push({ opaque: false, slice: buf.subarray(cStart, pos) });
+                pos += sepHere;
+                rowDone = true;
+                break;
+              }
+              pos++;
+            }
+          }
+        }
+
+        let bangIdx = -1;
+        if (leading === 0 && rawCells.length >= 2 && !rawCells[0].opaque && rawCells[0].slice.length > 0 && rawCells[0].slice[0] === 0x24) {
+          for (let j = 1; j < rawCells.length; j++) {
+            if (!rawCells[j].opaque && rawCells[j].slice.length > 0 && rawCells[j].slice[0] === 0x21) {
+              bangIdx = j;
+              break;
+            }
+          }
+        }
+
+        if (bangIdx > 0) {
+          const root = dec.decode(rawCells[0].slice);
+          const ctx = [];
+          for (let j = 1; j < bangIdx; j++) ctx.push(dec.decode(rawCells[j].slice));
+          const vals = [unescapeCellBytes(rawCells[bangIdx].slice.subarray(1))];
+          for (let j = bangIdx + 1; j < rawCells.length; j++) {
+            vals.push(rawCells[j].opaque ? dec.decode(rawCells[j].slice) : unescapeCellBytes(rawCells[j].slice));
+          }
+          directives.push({ root, ctx, vals });
+          if (root === "$sym" && ctx.length === 1 && /^[0-9]+$/.test(ctx[0])) {
+            symbols.set(Number(ctx[0]), vals[0]);
+          } else if (root === "$shit" && ctx.length === 2 && ctx[0] === "wire" && ctx[1] === "bytes") {
+            const bLen = Number(vals[0]);
+            if (!Number.isInteger(bLen) || bLen < 0 || pos + bLen > end) {
+              throw new Error("invalid or truncated $shit#wire#bytes#!" + vals[0]);
+            }
+            pos = parseRegion(pos, pos + bLen);
+            if (closedInline) return pos;
+            if (pos < end && buf[pos] === 0x21) { closedInline = true; return pos + 1; }
+            continue;
+          }
+          if (pos < end && buf[pos] === 0x21) { closedInline = true; return pos + 1; }
+        } else {
+          const cells = rawCells.map((rc) => ({
+            opaque: rc.opaque,
+            value: rc.opaque ? dec.decode(rc.slice) : unescapeCellBytes(rc.slice),
+          }));
+          rawRows.push({ depth: leading, cells });
+          if (pos < end && buf[pos] === 0x21) { closedInline = true; return pos + 1; }
+        }
+      }
+      return pos;
+    };
+
+    parseRegion(0, buf.length);
+    return { rows: rawRows, directives, symbols, closedInline };
+  }
+
+  function parseRows(wire) {
+    const parsed = parseStream(wire);
+    const vroot = { depth: -1, cells: [], children: [] };
+    const stack = [vroot];
+    for (const r of parsed.rows) {
+      if (r.depth > stack.length - 1) throw new Error("DepthJumpError: depth jumped to " + r.depth);
+      while (stack.length - 1 > r.depth) stack.pop();
+      const nd = { depth: r.depth, cells: r.cells.map((c) => c.value), rawCells: r.cells, children: [] };
+      stack[stack.length - 1].children.push(nd);
+      stack.push(nd);
+    }
+    return { roots: vroot.children, symbols: parsed.symbols, rows: parsed.rows, directives: parsed.directives };
+  }
+
+  function jsonToShit(txt) {
+    const val = JSON.parse(txt);
+    const out = ["$shit#ver#!6.9¤$shit#codec#json#!6.9¤"];
+    const emit = (v, d, k) => {
+      const pre = "#".repeat(d) + (k === null ? "" : escapeCell(k) + "#");
+      if (v === null) out.push(pre + "0:¤");
+      else if (typeof v === "boolean") out.push(pre + "b:" + (v ? "1" : "0") + "¤");
+      else if (typeof v === "number") out.push(pre + "n:" + String(v) + "¤");
+      else if (typeof v === "string") out.push(pre + "s:" + escapeCell(v) + "¤");
+      else if (Array.isArray(v)) { out.push(pre + "a:¤"); v.forEach((el) => emit(el, d + 1, null)); }
+      else { out.push(pre + "o:¤"); Object.entries(v).forEach(([mk, mv]) => emit(mv, d + 1, mk)); }
+    };
+    emit(val, 0, null);
+    return out.join("");
+  }
+
+  function shitToJson(wire) {
+    const { roots } = parseRows(wire);
+    if (roots.length !== 1) throw new Error("expected 1 root JSON node");
+    const render = (tn, ek) => {
+      const pre = ek ? JSON.stringify(tn.cells[0]) + ":" : "";
+      const cell = ek ? tn.cells[1] : tn.cells[0];
+      const tag = cell[0], body = cell.slice(2);
+      if (tag === "o") return pre + "{" + tn.children.map((c) => render(c, true)).join(",") + "}";
+      if (tag === "a") return pre + "[" + tn.children.map((c) => render(c, false)).join(",") + "]";
+      if (tag === "s") return pre + JSON.stringify(body);
+      if (tag === "n") return pre + body;
+      if (tag === "b") return pre + (body === "1" ? "true" : "false");
+      if (tag === "0") return pre + "null";
+      throw new Error("unknown JSON tag " + tag);
+    };
+    return render(roots[0], false);
+  }
+
+  function xmlToShit(xml) {
+    const doc = new DOMParser().parseFromString(xml, "application/xml");
+    if (doc.querySelector("parsererror")) throw new Error("invalid XML");
+    const s2i = new Map(), i2s = [];
+    const intern = (s) => { if (!s2i.has(s)) { s2i.set(s, i2s.length); i2s.push(s); } };
+    const collect = (nd) => {
+      if (nd.nodeType === 1) {
+        intern(nd.nodeName);
+        for (const a of nd.attributes) intern(a.name);
+        for (const c of nd.childNodes) collect(c);
+      }
+    };
+    for (const c of doc.childNodes) collect(c);
+    const out = ["$shit#ver#!6.9¤$shit#codec#xml#!6.9¤"];
+    i2s.forEach((nm, id) => out.push("$sym#" + id + "#!" + escapeCell(nm) + "¤"));
+    const emit = (nd, d) => {
+      const p = "#".repeat(d);
+      if (nd.nodeType === 1) {
+        let row = p + "E#" + s2i.get(nd.nodeName);
+        for (const a of nd.attributes) row += "#" + s2i.get(a.name) + "=" + escapeCell(a.value);
+        out.push(row + "¤");
+        for (const c of nd.childNodes) emit(c, d + 1);
+      } else if (nd.nodeType === 3) out.push(p + "T#" + escapeCell(nd.nodeValue) + "¤");
+      else if (nd.nodeType === 4) out.push(p + "D#" + escapeCell(nd.nodeValue) + "¤");
+      else if (nd.nodeType === 7) out.push(p + "P#" + escapeCell(nd.target) + "#" + escapeCell(nd.data) + "¤");
+      else if (nd.nodeType === 8) out.push(p + "C#" + escapeCell(nd.nodeValue) + "¤");
+    };
+    for (const c of doc.childNodes) emit(c, 0);
+    return out.join("");
+  }
+
+  function shitToXml(wire) {
+    const { roots, symbols } = parseRows(wire);
+    const escT = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const escA = (s) => escT(s).replace(/"/g, "&quot;");
+    const render = (tn) => {
+      const k = tn.cells[0];
+      if (k === "E") {
+        const tag = symbols.get(Number(tn.cells[1]));
+        const attrs = tn.cells.slice(2).map((c) => {
+          const eq = c.indexOf("=");
+          return " " + symbols.get(Number(c.slice(0, eq))) + '="' + escA(c.slice(eq + 1)) + '"';
+        }).join("");
+        return tn.children.length ? "<" + tag + attrs + ">" + tn.children.map(render).join("") + "</" + tag + ">" : "<" + tag + attrs + "/>";
+      }
+      if (k === "T") return escT(tn.cells[1]);
+      if (k === "C") return "<!--" + tn.cells[1] + "-->";
+      if (k === "D") return "<![CDATA[" + tn.cells[1] + "]]>";
+      return tn.cells[2] ? "<?" + tn.cells[1] + " " + tn.cells[2] + "?>" : "<?" + tn.cells[1] + "?>";
+    };
+    return roots.map(render).join("");
+  }
+
+  function encodeFrame(text) {
+    const lines = text.split(/\r?\n/);
+    const path = (lines[0] || "DOC").trim();
+    const body = lines.slice(1).join("\n").replace(/[\r\n]/g, "");
+    return "$" + path + "#" + utf8Len(body) + "!" + body + ROW_SEP;
+  }
+
+  function decodeFrame(wire) {
+    const b = stripInertBytes(wire);
+    if (b[0] !== 0x24) throw new Error("must start with $");
+    const h = b.indexOf(0x23, 1), bang = b.indexOf(0x21, h + 1);
+    if (h <= 1 || bang <= h + 1) throw new Error("malformed compact frame header");
+    const path = dec.decode(b.subarray(1, h));
+    const size = Number(dec.decode(b.subarray(h + 1, bang)));
+    if (bang + 1 + size >= b.length) throw new Error("truncated compact frame body");
+    const payload = dec.decode(b.subarray(bang + 1, bang + 1 + size));
+    return path + "\n" + payload;
+  }
+
+  function sanitizeBoundary(raw) {
+    let s = raw.split(/\r?\n/).filter((l) => !l.trimStart().startsWith("```")).join("").replace(/[\r\n]/g, "");
+    const st = s.indexOf("$shit#");
+    if (st >= 0) s = s.slice(st);
+    const cl = s.indexOf(ROW_SEP + "!");
+    if (cl >= 0) s = s.slice(0, cl + 2);
+    const hc = s.endsWith(ROW_SEP + "!");
+    let core = hc ? s.slice(0, -1) : s;
+    core = core.replace(/ /g, VIS_SPACE);
+    const m = /\$shit#wire#bytes#![0-9]+¤/.exec(core);
+    if (m) {
+      const pre = core.slice(0, m.index), bod = core.slice(m.index + m[0].length);
+      core = pre + "$shit#wire#bytes#!" + utf8Len(bod) + ROW_SEP + bod;
+    }
+    return hc ? core + "!" : core;
+  }
+
+  // In-browser SHITSTORM server simulator (AOT handshake + warm JIT dispatch)
+  const STORM_AOT = "$shit#ver#!6.9¤$shit#codec#storm#!6.9¤$sym#0#!fs.read¤$sym#1#!fs.patch¤$sym#2#!echo¤hello#shitserver-browser#6.9#stream#sub#cancel¤cap#tool#0#fs.read#path#line¤cap#tool#1#fs.patch#path#diff¤cap#tool#2#echo#args¤";
+  const STORM_SYMS = new Map([[0, "fs.read"], [1, "fs.patch"], [2, "echo"]]);
+  const STORM_PRESETS = {
+    read: "call#r1#0#@37!o:¤#path#s:src/main.cs¤#line#n:42¤¤",
+    patch: "call#r2#1#path=src/main.cs#mode=stream¤",
+    echo: "call#r3#2#hello·world#from·shitstorm¤",
+    ping: "ping#nonce-69¤",
+  };
+
+  function encodeStormRow(cells) {
+    return cells.map((c) => escapeCell(String(c))).join("#") + ROW_SEP;
+  }
+
+  function dispatchStormWire(wire) {
+    const parsed = parseStream(wire);
+    const symMap = new Map(STORM_SYMS);
+    for (const [k, v] of parsed.symbols.entries()) symMap.set(k, v);
+    if (parsed.rows.length === 0) throw new Error("no SHITSTORM rows found");
+    const replies = [];
+    for (const row of parsed.rows) {
+      if (!row.cells.length) continue;
+      const verb = row.cells[0].value;
+      if (verb === "ping" && row.cells.length >= 2) {
+        replies.push(encodeStormRow(["pong", row.cells[1].value]));
+      } else if (verb === "cancel" && row.cells.length >= 2) {
+        replies.push(encodeStormRow(["err", row.cells[1].value, "CANCELLED", "request cancelled"]));
+      } else if (verb === "call" && row.cells.length >= 3) {
+        const reqId = row.cells[1].value;
+        const rawTarget = row.cells[2].value;
+        const target = /^[0-9]+$/.test(rawTarget) && symMap.has(Number(rawTarget))
+          ? symMap.get(Number(rawTarget))
+          : rawTarget;
+        const args = row.cells.slice(3);
+        if (target === "fs.read") {
+          let filePath = "src/main.cs", lineNo = "42";
+          if (args.length && args[0].opaque) {
+            const decoded = JSON.parse(shitToJson(args[0].value));
+            if (decoded && typeof decoded === "object") {
+              if (decoded.path !== undefined) filePath = String(decoded.path);
+              if (decoded.line !== undefined) lineNo = String(decoded.line);
+            }
+          }
+          replies.push(encodeStormRow(["chunk", reqId, "0", "using R21D.Shit; // " + filePath + ":" + lineNo]));
+          replies.push(encodeStormRow(["chunk", reqId, "1", "var ok = ShitFrameCodec.TryParseFrame(wire, out var view, out _);"]));
+          replies.push(encodeStormRow(["ok", reqId, "status=200", "bytes=37"]) + "!");
+        } else if (target === "fs.patch") {
+          const targetArg = args[0] ? args[0].value : "path=src/main.cs";
+          replies.push(encodeStormRow(["prog", reqId, "1", "2", "applying " + targetArg]));
+          replies.push(encodeStormRow(["chunk", reqId, "0", "+// patched inline under SHITSTORM v6.9"]));
+          replies.push(encodeStormRow(["ok", reqId, "patched=1"]) + "!");
+        } else if (target === "echo") {
+          args.forEach((arg, idx) => replies.push(encodeStormRow(["chunk", reqId, String(idx), arg.value])));
+          replies.push(encodeStormRow(["ok", reqId, "done"]) + "!");
+        } else {
+          replies.push(encodeStormRow(["err", reqId, "NOT_FOUND", "unknown tool: " + target]));
+        }
+      } else {
+        replies.push(encodeStormRow(["err", "sys", "BAD_VERB", "unsupported verb: " + verb]));
+      }
+    }
+    return replies.join("");
+  }
+
+  function explainStormReply(wire) {
+    const parsed = parseStream(wire);
+    return parsed.rows.map((r) => {
+      const vals = r.cells.map((c) => c.opaque ? "[@opaque " + utf8Len(c.value) + "B] " + c.value : c.value);
+      return vals.join("  |  ");
+    }).join("\n");
+  }
+
+  const samples = {
+    json: {
+      leftLabel: "Source JSON (Worked Example 16.6)",
+      rightLabel: "Canonical Inline SHIT ($shit#codec#json#!6.9¤)",
+      toBtn: "Encode -> SHIT",
+      fromBtn: "<- Decode SHIT",
+      left: '{"service":"gateway","ok":true,"empty":{},"tags":["a b",null,42]}',
+      encode: jsonToShit,
+      decode: shitToJson,
+    },
+    xml: {
+      leftLabel: "Source XML (Worked Example 16.7)",
+      rightLabel: "Canonical Inline SHIT ($shit#codec#xml#!6.9¤)",
+      toBtn: "Encode -> SHIT",
+      fromBtn: "<- Decode SHIT",
+      left: '<doc lang="en"><p>Hello <b>world</b>!</p></doc>',
+      encode: xmlToShit,
+      decode: shitToXml,
+    },
+    frame: {
+      leftLabel: "Line 1 = PATH, Line 2 = Canonical Body",
+      rightLabel: "Compact Frame ($PATH#UTF8_BYTES!BODY¤)",
+      toBtn: "Encode -> Frame",
+      fromBtn: "<- Decode Frame",
+      left: "DOC\nhello·world",
+      encode: encodeFrame,
+      decode: decodeFrame,
+    },
+    sanitize: {
+      leftLabel: "Dirty LLM Output (fences, raw space, wrong byte count 28)",
+      rightLabel: "Repaired Canonical Inline SHIT (byte count 29, · spaces)",
+      toBtn: "Sanitize -> SHIT",
+      fromBtn: "<- Validate Wire",
+      left: "Sure:\n```shit\n$shit#ver#!6.9¤$shit#wire#bytes#!28¤status#ok¤msg#hello world¤!\n```\nDone.",
+      encode: sanitizeBoundary,
+      decode: (w) => {
+        const parsed = parseStream(w);
+        return "VALID v6.9 STREAM (" + parsed.directives.length + " directives, " + parsed.rows.length + " rows, closedInline=" + parsed.closedInline + ")\n" + w;
+      },
+    },
+    storm: {
+      leftLabel: "Warm JIT Client Call (zero header tax, @37! nested JSON)",
+      rightLabel: "Live shitserver Reply Stream (chunk + ok¤!)",
+      toBtn: "Dispatch -> shitserver",
+      fromBtn: "<- Inspect Rows",
+      left: STORM_PRESETS.read,
+      encode: dispatchStormWire,
+      decode: explainStormReply,
+    },
+  };
+
+  let mode = "json";
+  const leftInput = document.getElementById("leftInput");
+  const rightInput = document.getElementById("rightInput");
+  const leftLabel = document.getElementById("leftLabel");
+  const rightLabel = document.getElementById("rightLabel");
+  const leftMeta = document.getElementById("leftMeta");
+  const rightMeta = document.getElementById("rightMeta");
+  const toShitBtn = document.getElementById("toShitBtn");
+  const fromShitBtn = document.getElementById("fromShitBtn");
+  const stormBar = document.getElementById("stormBar");
+  const statusEl = document.getElementById("playStatus");
+
+  const setStatus = (msg, ok) => {
+    statusEl.textContent = msg;
+    statusEl.className = "status " + (ok ? "ok" : "err");
+  };
+
+  const copyText = (text, label) => {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      navigator.clipboard.writeText(text).then(
+        () => setStatus("Copied " + label + " to clipboard.", true),
+        () => fallbackCopy(text, label)
+      );
+    } else {
+      fallbackCopy(text, label);
+    }
+  };
+
+  const fallbackCopy = (text, label) => {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand("copy"); } catch (_) { /* ignore */ }
+    document.body.removeChild(ta);
+    setStatus("Copied " + label + " (" + utf8Len(text) + " UTF-8 bytes).", true);
+  };
+
+  const updateMeta = () => {
+    leftMeta.textContent = utf8Len(leftInput.value) + " UTF-8 bytes (" + leftInput.value.length + " UTF-16 chars)";
+    rightMeta.textContent = utf8Len(rightInput.value) + " UTF-8 bytes (" + rightInput.value.length + " UTF-16 chars)";
+  };
+
+  const runEncode = () => {
+    try {
+      rightInput.value = samples[mode].encode(leftInput.value);
+      updateMeta();
+      const verb = mode === "storm" ? "Dispatched via in-browser shitserver" : mode === "sanitize" ? "Sanitized cleanly" : "Encoded cleanly";
+      setStatus(verb + " (" + utf8Len(rightInput.value) + " UTF-8 bytes).", true);
+    } catch (e) {
+      setStatus("Error: " + e.message, false);
+    }
+  };
+
+  const runDecode = () => {
+    try {
+      leftInput.value = samples[mode].decode(rightInput.value);
+      updateMeta();
+      setStatus("Decoded cleanly.", true);
+    } catch (e) {
+      setStatus("Decode error: " + e.message, false);
+    }
+  };
+
+  const loadMode = (m) => {
+    mode = m;
+    document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.mode === m));
+    stormBar.classList.toggle("visible", m === "storm");
+    leftLabel.textContent = samples[m].leftLabel;
+    rightLabel.textContent = samples[m].rightLabel;
+    toShitBtn.textContent = samples[m].toBtn;
+    fromShitBtn.textContent = samples[m].fromBtn;
+    leftInput.value = samples[m].left;
+    runEncode();
+  };
+
+  document.querySelectorAll(".tab-btn").forEach((b) => b.addEventListener("click", () => loadMode(b.dataset.mode)));
+  document.querySelectorAll(".storm-preset").forEach((b) => b.addEventListener("click", () => {
+    leftInput.value = STORM_PRESETS[b.dataset.preset];
+    runEncode();
+  }));
+  toShitBtn.addEventListener("click", runEncode);
+  fromShitBtn.addEventListener("click", runDecode);
+  document.getElementById("resetBtn").addEventListener("click", () => loadMode(mode));
+
+  const seedText = document.getElementById("shit-bootstrap").textContent;
+  document.getElementById("seedWire").textContent = seedText;
+  document.getElementById("seedBytes").textContent = String(utf8Len(seedText));
+  document.getElementById("stormAotWire").textContent = STORM_AOT;
+
+  document.getElementById("copySeedBtn").addEventListener("click", () => copyText(seedText, "409-byte BOOTSTRAP.shit"));
+  document.getElementById("copyRightBtn").addEventListener("click", () => copyText(rightInput.value, "wire output"));
+  leftInput.addEventListener("input", updateMeta);
+  rightInput.addEventListener("input", updateMeta);
+
+  loadMode("json");
+})();
+</script>
+</body>
+</html>

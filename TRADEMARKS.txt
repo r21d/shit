@@ -1,10 +1,16 @@
 Trademarks & Conformance Policy
 ===============================
 
-SHIT, Shorthand Implicative Text, $#!¤, and r21d are brand identifiers of r21d.
+SHIT, Shorthand Implicative Text, $#!¤, SHITSTORM, and r21d are brand
+identifiers of r21d.
 
-Per Apache License, Version 2.0, Section 6, the license does not grant permission to use the trade names, trademarks, service marks, or product names of r21d, except as required for reasonable and customary use in describing the origin of the Work and reproducing the content of the NOTICE file.
+Per Apache License, Version 2.0, Section 6, the license does not grant
+permission to use the trade names, trademarks, service marks, or product names
+of r21d, except as required for reasonable and customary use in describing the
+origin of the Work and reproducing the content of the NOTICE file.
 
-Clean-room and derivative implementations may use the names SHIT, Shorthand Implicative Text, or $#!¤ nominatively only if they:
-1. Pass the official v6.9 conformance suite (conformance/run_conformance.ps1), and
+Clean-room and derivative implementations may use the names SHIT, Shorthand
+Implicative Text, $#!¤, or SHITSTORM nominatively only if they:
+1. Conform to SPEC.txt and pass the official v6.9 conformance suite
+   (conformance/vectors.json via conformance/run_conformance.ps1), and
 2. Credit r21d as originator.

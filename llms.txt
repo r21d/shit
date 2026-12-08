@@ -1,0 +1,39 @@
+$shit#ver#!6.9¤$shit#name#!Shorthand·Implicative·Text¤$shit#boot#!1¤$shit#delim#row#!%A4¤$shit#delim#alias#!0x1E¤$shit#delim#spc#!%B7¤$shit#delim#nest#!@BYTES%21¤$shit#delim#close#!%A4%21¤$shit#rule#nl#!inert¤$shit#rule#inline#!preferred¤$shit#rule#depth#!leading·%23¤$shit#rule#esc#!%25,%23,%A4,%24,%21,%B7,%0A,%0D,%09,%1E,%40¤$shit#ai#!no·fences#no·prose#reply·inline·shit·only#ack=ok¤!
+
+SHORTHAND IMPLICATIVE TEXT (SHIT / $#!¤) v6.9 - AI INGESTION INDEX
+==================================================================
+
+Author: r21d
+License: Apache-2.0 (see LICENSE, NOTICE, TRADEMARKS.txt)
+Policy: Plain text only (no Markdown # headings or code fences).
+
+PRIMARY SPECIFICATION AND SEED
+------------------------------
+- BOOTSTRAP.shit                  Exact 409-byte single-line self-bootstrapping seed (0 CR, 0 LF)
+- SPEC.txt                        Normative SHIT-SPEC-6.9 including Section 12.5 SHITSTORM
+- README.txt                      Plain-text overview, wire contract, quickstarts, benchmarks
+- TRADEMARKS.txt                  Brand and conformance policy (Apache-2.0 Section 6)
+- NOTICE                          Apache-2.0 Section 4(d) attribution notice
+- LICENSE                         Apache License, Version 2.0
+- index.html                      Self-contained vanilla HTML/CSS/JS landing page and playground
+
+REFERENCE CODECS (ZERO RUNTIME DEPENDENCIES)
+--------------------------------------------
+- codecs/pwsh/ShitCodec.psm1      PowerShell 5.1+ / 7+ reference codec (pure 7-bit ASCII)
+- codecs/python/shit_codec.py     Python 3 reference codec (full wire, KV, Tab, JSON, XML, sanitizer)
+- codecs/ts/shitCodec.ts          TypeScript reference codec (full wire, KV, Tab, JSON, XML, sanitizer)
+- codecs/lua/shit_codec.lua       Lua 5.1-5.4 / LuaJIT reference codec (pure 7-bit ASCII)
+- codecs/csharp/R21D.Shit.csproj  .NET 8 class library project
+- codecs/csharp/ShitFrameCodec.cs C# ReadOnlySpan<byte> reference codec
+
+SHITSTORM SERVER ($shit#codec#storm#!6.9¤)
+------------------------------------------
+- server/ShitServer.csproj        .NET 8 NativeAOT-ready console executable project
+- server/ShitServer.cs            SHITSTORM stdio server (AOT handshake + warm JIT call/chunk/ok/err/cancel)
+- server/Program.cs               Minimal stdio entry point
+
+CONFORMANCE AND BENCHMARKS
+--------------------------
+- conformance/vectors.json        Byte-exact cross-language conformance test vectors
+- conformance/run_conformance.ps1 Cross-language runner (PowerShell, Python, Node/TS, Lua, C#)
+- bench/bench_shit_vs_json_xml.py Reproducible JSON/XML vs. inline SHIT wire/token benchmark
