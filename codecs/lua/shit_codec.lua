@@ -453,10 +453,14 @@ local function parse_region(buf, start_pos, end_pos, st, strict, max_bytes, max_
           if rc.is_opaque then
             toks[#toks + 1] = { value = rc.raw, is_opaque = true }
           else
-            if strict and i == 1 and d == 0 and byte(rc.raw, 1) == 0x24 then
-              error("ShitDecodeError: unescaped leading $")
+            if #rc.raw >= 2 and byte(rc.raw, 1) == 0x24 and byte(rc.raw, 2) == 0x21 then
+              toks[#toks + 1] = { value = rc.raw, is_opaque = false }
+            else
+              if strict and i == 1 and d == 0 and byte(rc.raw, 1) == 0x24 then
+                error("ShitDecodeError: unescaped leading $")
+              end
+              toks[#toks + 1] = { value = M.unescape_cell(rc.raw, strict), is_opaque = false }
             end
-            toks[#toks + 1] = { value = M.unescape_cell(rc.raw, strict), is_opaque = false }
           end
         end
         st.rows[#st.rows + 1] = { depth = d, cells = toks, used_rs = row_rs }
@@ -655,7 +659,7 @@ function M.json_str_to_shit(text, include_header, use_rs)
   end
   local function emit_val(depth, key)
     skip()
-    local pre = string.rep("#", depth) .. (key and (M.escape_cell(key) .. "#") or "")
+    local pre = string.rep("#", depth) .. (key and ((key == "" and "@0!" or M.escape_cell(key)) .. "#") or "")
     local ch = sub(text, pos, pos)
     if ch == '"' then parts[#parts + 1] = pre .. "s:" .. M.escape_cell(pstr()) .. sep; return end
     if ch == "{" then
@@ -893,6 +897,133 @@ end
 if not pcall(debug.getlocal, 4, 1) then
   assert(M.self_test())
   print("LUA SHIT v6.9 SELF-TEST: PASS")
+end
+
+-- LuaJIT FFI byte-scan fast path (optional; pure-Lua fallback on 5.1-5.4)
+local ok_ffi, ffi = pcall(require, "ffi")
+M.has_ffi = ok_ffi and ffi ~= nil
+
+-- Counts row delimiters (U+00A4 as bytes C2 A4, or 0x1E) in a wire string.
+function M.count_rows(wire)
+  local n = 0
+  if M.has_ffi then
+    local len = #wire
+    local p = ffi.cast("const uint8_t*", wire)
+    local i = 0
+    while i < len do
+      local c = p[i]
+      if c == 0x1E then n = n + 1
+      elseif c == 0xC2 and i + 1 < len and p[i + 1] == 0xA4 then n = n + 1; i = i + 1 end
+      i = i + 1
+    end
+    return n
+  end
+  for _ in string.gmatch(wire, "\194\164") do n = n + 1 end
+  for _ in string.gmatch(wire, "\30") do n = n + 1 end
+  return n
+end
+
+local loadfn = loadstring or load
+local ROWD = "\194\164"
+
+-- call#<id>#lua.exec#<code_cell>  ->  ok#<id>#<val>  |  err#<id>#<code>#<msg>
+function M.run_wire(wire)
+  local _, roots = M.parse_tree(wire, { strict = false })
+  local out = {}
+  for _, tn in ipairs(roots) do
+    local c = tn.cells
+    local verb, id = c[1] and c[1].value, c[2] and c[2].value or ""
+    if verb ~= "call" or not c[3] or c[3].value ~= "lua.exec" then
+      out[#out + 1] = "err#" .. M.escape_cell(id) .. "#verb#" .. M.escape_cell("expected call#<id>#lua.exec#<code>") .. ROWD
+    else
+      local code = c[4] and c[4].value or ""
+      local fn, cerr = loadfn(code)
+      if not fn then
+        out[#out + 1] = "err#" .. M.escape_cell(id) .. "#compile#" .. M.escape_cell(tostring(cerr)) .. ROWD
+      else
+        local ok, res = pcall(fn)
+        if ok then
+          out[#out + 1] = "ok#" .. M.escape_cell(id) .. "#" .. M.escape_cell(res == nil and "" or tostring(res)) .. ROWD
+        else
+          out[#out + 1] = "err#" .. M.escape_cell(id) .. "#runtime#" .. M.escape_cell(tostring(res)) .. ROWD
+        end
+      end
+    end
+  end
+  return table.concat(out)
+end
+
+-- Table round-trip (JSON profile). Empty table = object. Arrays are 1..n sequences.
+-- M.null is the sentinel for JSON null.
+M.null = setmetatable({}, { __tostring = function() return "null" end })
+
+local function is_array(t)
+  local n = 0
+  for _ in pairs(t) do n = n + 1 end
+  if n == 0 then return false end
+  for i = 1, n do if t[i] == nil then return false end end
+  return true
+end
+
+function M.table_to_shit(tbl, include_header)
+  local parts = {}
+  if include_header ~= false then
+    parts[#parts + 1] = M.encode_directive("shit", { "ver" }, { "6.9" })
+    parts[#parts + 1] = M.encode_directive("shit", { "codec", "json" }, { "6.9" })
+  end
+  local function emit(v, depth, key)
+    local pre = string.rep("#", depth)
+    if key ~= nil then pre = pre .. (key == "" and "@0!" or M.escape_cell(key)) .. "#" end
+    local tv = type(v)
+    if v == M.null then parts[#parts + 1] = pre .. "0:" .. ROWD
+    elseif tv == "string" then parts[#parts + 1] = pre .. "s:" .. M.escape_cell(v) .. ROWD
+    elseif tv == "boolean" then parts[#parts + 1] = pre .. "b:" .. (v and "1" or "0") .. ROWD
+    elseif tv == "number" then
+      if v ~= v or v == math.huge or v == -math.huge then error("ShitEncodeError: non-finite number") end
+      local txt
+      if v == math.floor(v) and math.abs(v) < 2 ^ 53 then txt = string.format("%d", v) else txt = string.format("%.17g", v) end
+      parts[#parts + 1] = pre .. "n:" .. txt .. ROWD
+    elseif tv == "table" then
+      if is_array(v) then
+        parts[#parts + 1] = pre .. "a:" .. ROWD
+        for i = 1, #v do emit(v[i], depth + 1, nil) end
+      else
+        parts[#parts + 1] = pre .. "o:" .. ROWD
+        local keys = {}
+        for k in pairs(v) do
+          if type(k) ~= "string" then error("ShitEncodeError: object keys must be strings") end
+          keys[#keys + 1] = k
+        end
+        table.sort(keys)
+        for _, k in ipairs(keys) do emit(v[k], depth + 1, k) end
+      end
+    else error("ShitEncodeError: unsupported type " .. tv) end
+  end
+  emit(tbl, 0, nil)
+  return table.concat(parts)
+end
+
+function M.shit_to_table(wire, strict)
+  local _, roots = M.parse_tree(wire, { strict = strict })
+  if #roots ~= 1 then error("ShitDecodeError: json profile expects 1 root") end
+  local function conv(tn, expect_key)
+    local txt = tn.cells[expect_key and 2 or 1].value
+    local tag, body = txt:sub(1, 1), txt:sub(3)
+    if tag == "o" then
+      local o = {}
+      for _, ch in ipairs(tn.children) do o[ch.cells[1].value] = conv(ch, true) end
+      return o
+    elseif tag == "a" then
+      local a = {}
+      for i, ch in ipairs(tn.children) do a[i] = conv(ch, false) end
+      return a
+    elseif tag == "s" then return body
+    elseif tag == "n" then return math.tointeger and math.tointeger(tonumber(body)) or tonumber(body)
+    elseif tag == "b" then return body == "1"
+    elseif tag == "0" then return M.null end
+    error("ShitDecodeError: bad JSON tag " .. txt)
+  end
+  return conv(roots[1], false)
 end
 
 return M

@@ -1,0 +1,9 @@
+-- STUB (pseudocode only): sanitizer
+-- PSEUDO 1 strip fences; 2 extract span from '$shit#' to '\194\164!'; 3 drop CR/LF
+-- PSEUDO  4 space -> U+00B7; 5 recount @N! innermost first then wire#bytes
+-- PSEUDO  return (text, sha256 of original bytes)
+-- PSEUDO  ref: skeleton/python/sanitizer.py (step 5 still TODO there)
+-- Copyright (c) 2026 r21d. Licensed under the Apache License, Version 2.0.
+local M = {}
+function M.sanitizer(...) error("sanitizer: not implemented") end
+return M

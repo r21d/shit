@@ -57,6 +57,115 @@ function Write-ShitErr {
     Write-Canonical $wire
 }
 
+function Invoke-ShitProcess {
+    param([string]$File, [string[]]$ArgList, [string]$StdinText)
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $File
+    foreach ($a in $ArgList) { [void]$psi.ArgumentList.Add($a) }
+    $psi.RedirectStandardInput = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.UseShellExecute = $false
+    $psi.StandardOutputEncoding = $utf8
+    $p = [System.Diagnostics.Process]::Start($psi)
+    $in = $utf8.GetBytes($StdinText)
+    $p.StandardInput.BaseStream.Write($in, 0, $in.Length)
+    $p.StandardInput.BaseStream.Flush()
+    $p.StandardInput.Close()
+    $out = $p.StandardOutput.ReadToEnd()
+    $errText = $p.StandardError.ReadToEnd()
+    $p.WaitForExit()
+    if ($p.ExitCode -ne 0 -and [string]::IsNullOrEmpty($out)) { throw ("child exit " + $p.ExitCode + ": " + $errText) }
+    return $out
+}
+
+function Get-ShitDatagrams {
+    # <=1200B datagrams. Single frame as-is; larger => chunk#id#seq#total#@N!payload + 0x1E, then fin#id#sha256.
+    param([string]$Wire)
+    $rd = [char]0x00A4; $rs = [char]0x1E
+    $w = $Wire
+    $bytes = $utf8.GetBytes($w)
+    if ($bytes.Length -le 1200) {
+        $single = if ($w.EndsWith([string]$rd) -or $w.EndsWith([string]$rs)) { $w.Substring(0, $w.Length - 1) + [string]$rs } else { $w + [string]$rs }
+        $arr = New-Object System.Collections.Generic.List[object]
+        $arr.Add([byte[]]$utf8.GetBytes($single))
+        return ,$arr.ToArray()
+    }
+    $id = [Guid]::NewGuid().ToString('N').Substring(0, 8)
+    $room = 1200 - $utf8.GetByteCount("chunk#$id#9999999#9999999#@9999!") - 1
+    $parts = New-Object System.Collections.Generic.List[object]
+    $i = 0
+    while ($i -lt $bytes.Length) {
+        $j = [Math]::Min($i + $room, $bytes.Length)
+        while ($j -lt $bytes.Length -and (($bytes[$j] -band 0xC0) -eq 0x80)) { $j-- }
+        $parts.Add(@($i, ($j - $i))); $i = $j
+    }
+    $out = New-Object System.Collections.Generic.List[object]
+    for ($k = 0; $k -lt $parts.Count; $k++) {
+        $payload = $utf8.GetString($bytes, $parts[$k][0], $parts[$k][1])
+        $row = "chunk#$id#$k#$($parts.Count)#@$($parts[$k][1])!" + $payload + [string]$rs
+        $out.Add($utf8.GetBytes($row))
+    }
+    $sha = [System.BitConverter]::ToString([System.Security.Cryptography.SHA256]::Create().ComputeHash($bytes)).Replace('-', '').ToLowerInvariant()
+    $out.Add($utf8.GetBytes("fin#$id#$sha" + [string]$rs))
+    return ,$out.ToArray()
+}
+
+function Send-ShitUdpWire {
+    param([string]$HostPort, [string]$Wire, [bool]$WaitReply)
+    $ix = $HostPort.LastIndexOf(':')
+    $h = $HostPort.Substring(0, $ix); $port = [int]$HostPort.Substring($ix + 1)
+    $udp = New-Object System.Net.Sockets.UdpClient
+    try {
+        foreach ($d in (Get-ShitDatagrams -Wire $Wire)) { [void]$udp.Send($d, $d.Length, $h, $port) }
+        if (-not $WaitReply) { return '' }
+        $udp.Client.ReceiveTimeout = 3000
+        $ep = New-Object System.Net.IPEndPoint ([System.Net.IPAddress]::Any), 0
+        $buf = $udp.Receive([ref]$ep)
+        return ($utf8.GetString($buf)).Replace([string][char]0x1E, [string][char]0x00A4)
+    } finally { $udp.Close() }
+}
+
+function Receive-ShitUdpWire {
+    param([int]$Port, [int]$Count)
+    $rd = [string][char]0x00A4; $rs = [string][char]0x1E
+    $udp = New-Object System.Net.Sockets.UdpClient ([System.Net.IPEndPoint]::new([System.Net.IPAddress]::Loopback, $Port))
+    $udp.Client.ReceiveTimeout = 10000
+    $sheets = @{}
+    $done = 0
+    try {
+        while ($done -lt $Count) {
+            $ep = New-Object System.Net.IPEndPoint ([System.Net.IPAddress]::Any), 0
+            $buf = $udp.Receive([ref]$ep)
+            $text = $utf8.GetString($buf)
+            if ($text.StartsWith('chunk#')) {
+                $c = $text.TrimEnd([char]0x1E).Split('#', 5)
+                $sid = $c[1]
+                if (-not $sheets.ContainsKey($sid)) { $sheets[$sid] = @{ total = [int]$c[3]; parts = @{}; sha = $null } }
+                $bang = $c[4].IndexOf('!')
+                $len = [int]$c[4].Substring(1, $bang - 1)
+                $pb = $utf8.GetBytes($c[4].Substring($bang + 1))
+                $sheets[$sid].parts[[int]$c[2]] = $utf8.GetString($pb, 0, $len)
+            } elseif ($text.StartsWith('fin#')) {
+                $c = $text.TrimEnd([char]0x1E).Split('#')
+                if ($sheets.ContainsKey($c[1])) { $sheets[$c[1]].sha = $c[2] }
+            } else {
+                Write-Canonical ($text.Replace($rs, $rd)); $done++; continue
+            }
+            foreach ($sid in @($sheets.Keys)) {
+                $sh = $sheets[$sid]
+                if ($sh.parts.Count -eq $sh.total -and $null -ne $sh.sha) {
+                    $all = -join (0..($sh.total - 1) | ForEach-Object { $sh.parts[$_] })
+                    $hash = [System.BitConverter]::ToString([System.Security.Cryptography.SHA256]::Create().ComputeHash($utf8.GetBytes($all))).Replace('-', '').ToLowerInvariant()
+                    if ($hash -ne $sh.sha) { throw 'sha256 mismatch' }
+                    Write-Canonical $all; $sheets.Remove($sid); $done++
+                }
+            }
+        }
+    } finally { $udp.Close() }
+}
+
+
 function Test-ShitLeaf {
     param([string]$Path)
     if ([string]::IsNullOrEmpty($Path)) { return $false }
@@ -283,6 +392,73 @@ try {
             $stdout.Write($bytes, 0, $bytes.Length)
             $stdout.Flush()
         }
+        'lua' {
+            $flat = (Read-Payload -Rest $rest) -replace "[\r\n]", ''
+            if ([string]::IsNullOrWhiteSpace($flat)) { Write-ShitErr -Code 'empty' -Message 'empty payload'; exit 2 }
+            $rd = [string][char]0x00A4
+            if (-not $flat.StartsWith('call#')) { $flat = 'call#lua#lua.exec#' + $flat }
+            if (-not ($flat.EndsWith($rd) -or $flat.EndsWith([string][char]0x1E))) { $flat = $flat + $rd }
+            $luaBin = $null
+            foreach ($n in @('luajit', 'lua', 'lua5.4', 'lua5.3')) {
+                $gc = Get-Command $n -ErrorAction SilentlyContinue
+                if ($gc) { $luaBin = $gc.Source; break }
+            }
+            if (-not $luaBin) { Write-ShitErr -Code 'nolua' -Message 'luajit or lua not on PATH'; exit 127 }
+            $luaDir = Join-ShitPath (Split-Path -Parent (Get-ShitHere)) 'codecs' 'lua'
+            $luaDirFwd = $luaDir -replace '\\', '/'
+            $chunk = 'package.path=[[' + $luaDirFwd + '/?.lua;]]..package.path io.write(require("shit_codec").run_wire(io.read("*a")))'
+            $out = Invoke-ShitProcess -File $luaBin -ArgList @('-e', $chunk) -StdinText $flat
+            Write-Canonical $out
+        }
+        'call' {
+            # shit call <id> <target> [args...]   target host:port => UDP, then first arg is the tool name
+            if ($rest.Count -lt 2) { Write-ShitErr -Code 'usage' -Message 'call <id> <target> [args...]'; exit 2 }
+            $id = [string]$rest[0]; $target = [string]$rest[1]
+            $args2 = @(); if ($rest.Count -gt 2) { $args2 = @($rest[2..($rest.Count - 1)]) }
+            $rd = [string][char]0x00A4
+            if ($target -match '^[A-Za-z0-9\.\-]+:[0-9]+$') {
+                if ($args2.Count -lt 1) { Write-ShitErr -Code 'usage' -Message 'call <id> host:port <tool> [args...]'; exit 2 }
+                $tool = [string]$args2[0]
+                $extra = @(); if ($args2.Count -gt 1) { $extra = @($args2[1..($args2.Count - 1)]) }
+                $cells = @('call', $id, $tool) + $extra
+                $wire = ConvertTo-ShitRow -Cells $cells
+                $reply = Send-ShitUdpWire -HostPort $target -Wire $wire -WaitReply $true
+                Write-Canonical $reply
+            } else {
+                $cells = @('call', $id, $target) + $args2
+                $wire = '$shit#ver#!6.9' + $rd + '$shit#codec#storm#!6.9' + $rd + (ConvertTo-ShitRow -Cells $cells)
+                $srv = $env:SHIT_SERVER
+                if (-not $srv) { $g = Get-Command 'shitserver' -ErrorAction SilentlyContinue; if ($g) { $srv = $g.Source } }
+                if ($srv) { $file = $srv; $al = @() }
+                else {
+                    $proj = Join-ShitPath (Split-Path -Parent (Get-ShitHere)) 'server' 'ShitServer.csproj'
+                    $file = 'dotnet'; $al = @('run', '--project', $proj, '--')
+                }
+                $out = Invoke-ShitProcess -File $file -ArgList $al -StdinText $wire
+                Write-Canonical $out
+            }
+        }
+        'udp' {
+            $sub = if ($rest.Count -gt 0) { [string]$rest[0] } else { '' }
+            if ($sub -eq 'send' -and $rest.Count -ge 3) {
+                $wire = ((@($rest[2..($rest.Count - 1)]) -join '') -replace "[\r\n]", '')
+                Send-ShitUdpWire -HostPort ([string]$rest[1]) -Wire $wire -WaitReply $false | Out-Null
+                Write-Canonical (ConvertTo-ShitRow -Cells @('ok', 'udp', 'sent'))
+            } elseif ($sub -eq 'listen' -and $rest.Count -ge 2) {
+                $count = 1; if ($rest.Count -ge 3) { $count = [int]$rest[2] }
+                Receive-ShitUdpWire -Port ([int]$rest[1]) -Count $count
+            } else {
+                Write-ShitErr -Code 'usage' -Message 'udp send <host:port> <wire> | udp listen <port> [count]'
+                exit 2
+            }
+        }
+        'ps2tab' {
+            # Reads JSON (array of objects) or CSV text on stdin/files; in-process use ConvertTo-ShitTabObjects.
+            $txt = (Read-Payload -Rest $rest)
+            $t = $txt.TrimStart()
+            if ($t.StartsWith('[') -or $t.StartsWith('{')) { $objs = @($t | ConvertFrom-Json) } else { $objs = @($txt | ConvertFrom-Csv) }
+            Write-Canonical (($objs | ConvertTo-ShitTabObjects))
+        }
         'run' {
             $wire = (Read-Payload -Rest $rest) -replace "[\r\n]", ''
             if ([string]::IsNullOrWhiteSpace($wire)) {
@@ -317,7 +493,7 @@ try {
             Write-Canonical (ConvertTo-ShitRow -Cells @('status', 'ok', 'rows', [string]$res.Rows.Count, 'directives', [string]$res.Directives.Count, 'rawlf', [string]$lf))
         }
         default {
-            Write-Canonical (ConvertTo-ShitRow -Cells @('err', 'usage', 'enc dec json unjson xml unxml tab csv run sanitize boot check'))
+            Write-Canonical (ConvertTo-ShitRow -Cells @('err', 'usage', 'enc dec json unjson xml unxml tab csv run lua call udp ps2tab sanitize boot check'))
             exit 2
         }
     }

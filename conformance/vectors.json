@@ -64,32 +64,82 @@
       "id": "16_1_warm_bare_kv",
       "mode": "kv",
       "wire": "host#api.r21d.com¤port#8443¤tls#1¤",
-      "expected_pairs": [["host", "api.r21d.com"], ["port", "8443"], ["tls", "1"]]
+      "expected_pairs": [
+        [
+          "host",
+          "api.r21d.com"
+        ],
+        [
+          "port",
+          "8443"
+        ],
+        [
+          "tls",
+          "1"
+        ]
+      ]
     },
     {
       "id": "16_2_strict_wire_bytes_29",
       "mode": "kv",
       "wire": "$shit#ver#!6.9¤$shit#wire#bytes#!29¤status#ok¤msg#hello·world¤",
-      "expected_pairs": [["status", "ok"], ["msg", "hello world"]]
+      "expected_pairs": [
+        [
+          "status",
+          "ok"
+        ],
+        [
+          "msg",
+          "hello world"
+        ]
+      ]
     },
     {
       "id": "16_3_multibyte_wire_bytes_30",
       "mode": "kv",
       "wire": "$shit#ver#!6.9¤$shit#wire#bytes#!30¤label#café·🚀·日本語¤",
-      "expected_pairs": [["label", "café 🚀 日本語"]]
+      "expected_pairs": [
+        [
+          "label",
+          "café 🚀 日本語"
+        ]
+      ]
     },
     {
       "id": "inert_newlines_wrapped",
       "mode": "kv",
       "wire": "$shit#ver#!6.9¤a#1¤b#2\r\n¤c\n#3¤\r\n",
-      "expected_pairs": [["a", "1"], ["b", "2"], ["c", "3"]]
+      "expected_pairs": [
+        [
+          "a",
+          "1"
+        ],
+        [
+          "b",
+          "2"
+        ],
+        [
+          "c",
+          "3"
+        ]
+      ]
     },
     {
       "id": "16_5_opaque_nest_22",
       "mode": "rows",
       "wire": "$shit#ver#!6.9¤env#@22!$shit#ver#!6.9¤ok#1¤#done¤",
       "expected_rows": [
-        {"depth": 0, "cells": ["env", "$shit#ver#!6.9¤ok#1¤", "done"], "opaque_indices": [1]}
+        {
+          "depth": 0,
+          "cells": [
+            "env",
+            "$shit#ver#!6.9¤ok#1¤",
+            "done"
+          ],
+          "opaque_indices": [
+            1
+          ]
+        }
       ]
     },
     {
@@ -98,21 +148,54 @@
       "wire": "$shit#ver#!6.9¤status#ok#ms#12¤! trailing prose ignored",
       "expected_closed_inline": true,
       "expected_rows": [
-        {"depth": 0, "cells": ["status", "ok", "ms", "12"], "opaque_indices": []}
+        {
+          "depth": 0,
+          "cells": [
+            "status",
+            "ok",
+            "ms",
+            "12"
+          ],
+          "opaque_indices": []
+        }
       ]
     },
     {
       "id": "16_8_binary_rs_wire_bytes_12",
       "mode": "kv",
       "wire_hex": "2473686974237665722321362e391e2473686974237769726523616c6961732321307831451e24736869742377697265236279746573232131321e6b312376311e6b322376321e",
-      "expected_pairs": [["k1", "v1"], ["k2", "v2"]]
+      "expected_pairs": [
+        [
+          "k1",
+          "v1"
+        ],
+        [
+          "k2",
+          "v2"
+        ]
+      ]
     }
   ],
   "tabular": [
     {
       "id": "empty_leading_cells",
-      "columns": ["c0", "c1", "c2"],
-      "rows": [["", "v1", "v2"], ["x", "", "z"]],
+      "columns": [
+        "c0",
+        "c1",
+        "c2"
+      ],
+      "rows": [
+        [
+          "",
+          "v1",
+          "v2"
+        ],
+        [
+          "x",
+          "",
+          "z"
+        ]
+      ],
       "expected_wire": "$shit#ver#!6.9¤$shit#codec#tab#!6.9¤c0#c1#c2¤#v1#v2¤x##z¤"
     }
   ],
@@ -121,6 +204,11 @@
       "id": "16_6_worked_json",
       "json": "{\"service\":\"gateway\",\"ok\":true,\"empty\":{},\"tags\":[\"a b\",null,42]}",
       "expected_wire": "$shit#ver#!6.9¤$shit#codec#json#!6.9¤o:¤#service#s:gateway¤#ok#b:1¤#empty#o:¤#tags#a:¤##s:a·b¤##0:¤##n:42¤"
+    },
+    {
+      "id": "empty_key_opaque_cell",
+      "json": "{\"\":1,\"@0!\":2,\"nested\":{\"\":true}}",
+      "expected_wire": "$shit#ver#!6.9¤$shit#codec#json#!6.9¤o:¤#@0!#n:1¤#%400%21#n:2¤#nested#o:¤##@0!#b:1¤"
     },
     {
       "id": "complex_json_types_and_escapes",
@@ -153,15 +241,161 @@
     }
   ],
   "negative": [
-    {"id": "depth_jump_plus_2", "op": "tree", "wire": "a¤##b¤", "error": "DepthJump"},
-    {"id": "unsupported_req_fail_closed", "op": "stream", "wire": "$shit#req#!unknown@9.9¤a#b¤", "error": "UnsupportedRequirement"},
-    {"id": "raw_space_in_strict_cell", "op": "stream", "wire": "a#hello world¤", "error": "Decode"},
-    {"id": "raw_dollar_in_data_cell", "op": "stream", "wire": "a#bad$sigil¤", "error": "Decode"},
-    {"id": "raw_bang_in_data_cell", "op": "stream", "wire": "a#bad!sigil¤", "error": "Decode"},
-    {"id": "malformed_percent_escape", "op": "stream", "wire": "a#%ZZ¤", "error": "Decode"},
-    {"id": "truncated_wire_bytes", "op": "stream", "wire": "$shit#wire#bytes#!10¤abc¤", "error": "Framing"},
-    {"id": "wire_bytes_non_terminator", "op": "stream", "wire": "$shit#wire#bytes#!4¤abc¤", "error": "Framing"},
-    {"id": "opaque_missing_delimiter", "op": "stream", "wire": "a#@2!hix¤", "error": "Framing"},
-    {"id": "double_term_single_frame", "op": "frame", "wire": "$DOC#12!hello·world¤¤", "error": "Framing"}
+    {
+      "id": "depth_jump_plus_2",
+      "op": "tree",
+      "wire": "a¤##b¤",
+      "error": "DepthJump"
+    },
+    {
+      "id": "unsupported_req_fail_closed",
+      "op": "stream",
+      "wire": "$shit#req#!unknown@9.9¤a#b¤",
+      "error": "UnsupportedRequirement"
+    },
+    {
+      "id": "raw_space_in_strict_cell",
+      "op": "stream",
+      "wire": "a#hello world¤",
+      "error": "Decode"
+    },
+    {
+      "id": "raw_dollar_in_data_cell",
+      "op": "stream",
+      "wire": "a#bad$sigil¤",
+      "error": "Decode"
+    },
+    {
+      "id": "raw_bang_in_data_cell",
+      "op": "stream",
+      "wire": "a#bad!sigil¤",
+      "error": "Decode"
+    },
+    {
+      "id": "malformed_percent_escape",
+      "op": "stream",
+      "wire": "a#%ZZ¤",
+      "error": "Decode"
+    },
+    {
+      "id": "truncated_wire_bytes",
+      "op": "stream",
+      "wire": "$shit#wire#bytes#!10¤abc¤",
+      "error": "Framing"
+    },
+    {
+      "id": "wire_bytes_non_terminator",
+      "op": "stream",
+      "wire": "$shit#wire#bytes#!4¤abc¤",
+      "error": "Framing"
+    },
+    {
+      "id": "opaque_missing_delimiter",
+      "op": "stream",
+      "wire": "a#@2!hix¤",
+      "error": "Framing"
+    },
+    {
+      "id": "double_term_single_frame",
+      "op": "frame",
+      "wire": "$DOC#12!hello·world¤¤",
+      "error": "Framing"
+    }
+  ],
+  "addr": [
+    {
+      "id": "addr_mid_row",
+      "wire": "call#r1#fs.read#$!U:#Saved·Games#shit#SPEC.txt#!ro#5000¤",
+      "expected_cells": [
+        "call",
+        "r1",
+        "fs.read",
+        "$!U:#Saved·Games#shit#SPEC.txt#!",
+        "ro",
+        "5000"
+      ]
+    },
+    {
+      "id": "addr_multi_posix_win_tag",
+      "wire": "cp#$!#etc#nginx#nginx.conf#!$!U:#backups#nginx.conf#!$!r21d@host01#!ok¤",
+      "expected_cells": [
+        "cp",
+        "$!#etc#nginx#nginx.conf#!",
+        "$!U:#backups#nginx.conf#!",
+        "$!r21d@host01#!",
+        "ok"
+      ]
+    },
+    {
+      "id": "addr_eol_implicit",
+      "wire": "ping#$!10.0.0.5:8080#health¤",
+      "expected_cells": [
+        "ping",
+        "$!10.0.0.5:8080#health"
+      ]
+    },
+    {
+      "id": "addr_eol_explicit",
+      "wire": "ping#$!shit.r21d.com#install.sh#!¤",
+      "expected_cells": [
+        "ping",
+        "$!shit.r21d.com#install.sh#!"
+      ]
+    },
+    {
+      "id": "addr_dir_posix",
+      "wire": "ls#$!#etc#nginx##!¤",
+      "expected_cells": [
+        "ls",
+        "$!#etc#nginx##!"
+      ],
+      "expected_segments": [
+        "",
+        "etc",
+        "nginx",
+        ""
+      ]
+    },
+    {
+      "id": "addr_dir_win",
+      "wire": "ls#$!U:#Saved·Games#shit##!¤",
+      "expected_cells": [
+        "ls",
+        "$!U:#Saved·Games#shit##!"
+      ],
+      "expected_segments": [
+        "U:",
+        "Saved Games",
+        "shit",
+        ""
+      ]
+    },
+    {
+      "id": "addr_cp_into_dir",
+      "wire": "cp#$!#tmp#a#!$!U:#backups##!¤",
+      "expected_cells": [
+        "cp",
+        "$!#tmp#a#!",
+        "$!U:#backups##!"
+      ],
+      "expected_segments": [
+        "U:",
+        "backups",
+        ""
+      ]
+    },
+    {
+      "id": "addr_cp_to_path",
+      "wire": "cp#$!#tmp#a#!$!U:#backups#!¤",
+      "expected_cells": [
+        "cp",
+        "$!#tmp#a#!",
+        "$!U:#backups#!"
+      ],
+      "expected_segments": [
+        "U:",
+        "backups"
+      ]
+    }
   ]
 }

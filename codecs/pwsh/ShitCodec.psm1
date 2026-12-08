@@ -260,6 +260,7 @@ function Invoke-ParseRegion {
                     }
                 }
             }
+            if (-not $isOp -and ($pos + 1) -lt $End -and $Buf[$pos] -eq 0x24 -and $Buf[$pos + 1] -eq 0x21) { $aStart = $pos; $pos += 2; while ($pos -lt $End) { if ($Buf[$pos] -eq 0x23 -and ($pos + 1) -lt $End -and $Buf[$pos + 1] -eq 0x21) { $pos += 2; $rawCells.Add([pscustomobject]@{ IsOpaque = $false; IsAddr = $true; Offset = $aStart; Length = ($pos - $aStart) }); $isOp = $true; if ($pos -ge $End) { throw 'ShitFramingError: unterminated row after #!' }; $sepA = Get-RowSepLenAt -Buf $Buf -Pos $pos -End $End; if ($sepA -gt 0) { $rowUsedRs = ($sepA -eq 1); if ($rowUsedRs) { $State.UsedRs = $true }; $pos += $sepA; $rowDone = $true }; break }; $sepE = Get-RowSepLenAt -Buf $Buf -Pos $pos -End $End; if ($sepE -gt 0) { $rawCells.Add([pscustomobject]@{ IsOpaque = $false; IsAddr = $true; Offset = $aStart; Length = ($pos - $aStart) }); $isOp = $true; $rowUsedRs = ($sepE -eq 1); if ($rowUsedRs) { $State.UsedRs = $true }; $pos += $sepE; $rowDone = $true; break }; $pos++ }; if (-not $isOp) { throw 'ShitFramingError: unterminated $! address span' } }
             if (-not $isOp) {
                 $cStart = $pos
                 while ($true) {
@@ -299,6 +300,7 @@ function Invoke-ParseRegion {
             for ($i = $bIdx + 1; $i -lt $rawCells.Count; $i++) {
                 $rc = $rawCells[$i]; $sl = Get-ByteSlice -Buffer $Buf -Offset $rc.Offset -Length $rc.Length
                 if ($rc.IsOpaque) { $sv = $script:StrictUtf8.GetString($sl); $vals.Add($sv); $vToks.Add([pscustomobject]@{ Value = $sv; IsOpaque = $true; RawBytes = $sl }) }
+                elseif ($rc.PSObject.Properties['IsAddr'] -and $rc.IsAddr) { $sv = $script:StrictUtf8.GetString($sl); $vals.Add($sv); $vToks.Add([pscustomobject]@{ Value = $sv; IsOpaque = $false; RawBytes = $null }) }
                 else { $sv = ConvertFrom-ShitCellBytes -Raw $sl -Strict $Strict; $vals.Add($sv); $vToks.Add([pscustomobject]@{ Value = $sv; IsOpaque = $false; RawBytes = $null }) }
             }
             $State.Directives.Add([pscustomobject]@{ Root = $root; Context = $ctx; Values = $vals; RawValues = $vToks; UsedRs = $rowUsedRs })
@@ -343,6 +345,7 @@ function Invoke-ParseRegion {
             for ($i = 0; $i -lt $rawCells.Count; $i++) {
                 $rc = $rawCells[$i]; $sl = Get-ByteSlice -Buffer $Buf -Offset $rc.Offset -Length $rc.Length
                 if ($rc.IsOpaque) { $toks.Add([pscustomobject]@{ Value = $script:StrictUtf8.GetString($sl); IsOpaque = $true; RawBytes = $sl }) }
+                elseif ($rc.PSObject.Properties['IsAddr'] -and $rc.IsAddr) { $toks.Add([pscustomobject]@{ Value = $script:StrictUtf8.GetString($sl); IsOpaque = $false; RawBytes = $null }) }
                 else {
                     if ($Strict -and $i -eq 0 -and $d -eq 0 -and $rc.Length -gt 0 -and $sl[0] -eq 0x24) { throw 'ShitDecodeError: unescaped leading $' }
                     $toks.Add([pscustomobject]@{ Value = (ConvertFrom-ShitCellBytes -Raw $sl -Strict $Strict); IsOpaque = $false; RawBytes = $null })
@@ -582,8 +585,8 @@ function ConvertTo-ShitJson {
         param($nd, [int]$depth, $key)
         if ($depth -gt 0) { [void]$sb.Append([char]'#', $depth) }
         if ($null -ne $key) {
-            if ($key -eq '') { throw 'ShitDecodeError: empty object key not supported in #-depth mode' }
-            [void]$sb.Append((ConvertTo-ShitCell -Value $key)).Append('#')
+            if ($key -eq '') { [void]$sb.Append('@0!').Append('#') }
+            else { [void]$sb.Append((ConvertTo-ShitCell -Value $key)).Append('#') }
         }
         if ($nd.Kind -eq 'o') { [void]$sb.Append('o:').Append($sep); foreach ($m in $nd.Value) { & $emit $m.Val ($depth + 1) $m.Key } }
         elseif ($nd.Kind -eq 'a') { [void]$sb.Append('a:').Append($sep); foreach ($el in $nd.Value) { & $emit $el ($depth + 1) $null } }
@@ -822,6 +825,28 @@ function Repair-ShitBoundary {
     if ($hc) { return ($reb + '!') }; return $reb
 }
 
+function ConvertTo-ShitTabObjects {
+    # Pipeline objects -> single-line tab sheet. Columns = property names of the first object.
+    [CmdletBinding()]
+    param([Parameter(ValueFromPipeline = $true)]$InputObject, [bool]$IncludeHeader = $true, [switch]$UseRecordSeparator)
+    begin { $items = New-Object System.Collections.Generic.List[object] }
+    process { if ($null -ne $InputObject) { $items.Add($InputObject) } }
+    end {
+        $cols = [string[]]@()
+        if ($items.Count -gt 0) { $cols = [string[]]@($items[0].PSObject.Properties | ForEach-Object { $_.Name }) }
+        $rows = New-Object System.Collections.Generic.List[object]
+        foreach ($o in $items) {
+            $vals = New-Object System.Collections.Generic.List[string]
+            foreach ($c in $cols) {
+                $pv = $o.PSObject.Properties[$c]
+                if ($null -eq $pv -or $null -eq $pv.Value) { $vals.Add('') } else { $vals.Add([string]$pv.Value) }
+            }
+            $rows.Add([string[]]$vals.ToArray())
+        }
+        ConvertTo-ShitTab -Columns $cols -Rows ([object[]]$rows.ToArray()) -IncludeHeader $IncludeHeader -UseRecordSeparator:$UseRecordSeparator
+    }
+}
+
 Export-ModuleMember -Function @(
     'ConvertTo-ShitCell', 'ConvertFrom-ShitCell', 'ConvertTo-ShitOpaqueCell',
     'ConvertTo-ShitFrame', 'ConvertFrom-ShitFrame', 'ConvertFrom-ShitStream',
@@ -829,5 +854,5 @@ Export-ModuleMember -Function @(
     'ConvertTo-ShitFramedStream', 'ConvertTo-ShitKv', 'ConvertFrom-ShitKv',
     'ConvertTo-ShitTab', 'ConvertFrom-ShitTab', 'ConvertTo-ShitJson',
     'ConvertFrom-ShitJson', 'ConvertTo-ShitXml', 'ConvertFrom-ShitXml',
-    'Repair-ShitBoundary'
+    'Repair-ShitBoundary', 'ConvertTo-ShitTabObjects'
 )

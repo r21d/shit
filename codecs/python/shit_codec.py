@@ -187,6 +187,19 @@ def unescape_cell(wire: Union[str, bytes], strict: bool = True) -> str:
     return "".join(out)
 
 
+def encode_addr(segments: Sequence[str]) -> str:
+    """Section 12.6: '$!' + escaped breadcrumb segments joined by '#' + '#!'. First segment '' means POSIX root."""
+    if not segments: raise ShitDecodeError("address needs at least one segment")
+    return "$!" + "#".join(escape_cell(x) for x in segments) + "#!"
+
+
+def decode_addr(cell: str, strict: bool = False) -> List[str]:
+    if not cell.startswith("$!"): raise ShitDecodeError("not an address cell")
+    body = cell[2:]
+    if body.endswith("#!"): body = body[:-2]
+    return [unescape_cell(x, strict) for x in body.split("#")]
+
+
 def encode_opaque_cell(payload: Union[str, bytes]) -> str:
     clean = strip_inert_newlines(payload)
     return f"@{len(clean)}!{clean.decode('utf-8')}"
@@ -293,6 +306,22 @@ def _parse_region(buf: bytes, start: int, end: int, state: Dict[str, Any], stric
                         pos += 2; done = True
                     else:
                         raise ShitFramingError("invalid byte after @<BYTES>!")
+            if not is_op and buf[pos : pos + 2] == b"$!":
+                # Section 12.6 address span: '#' splits breadcrumbs; '#!' closes; row delimiter closes implicitly.
+                cs = pos; pos += 2
+                while True:
+                    if pos >= end: raise ShitFramingError("unterminated row")
+                    if buf[pos] == 0x23 and pos + 1 < end and buf[pos + 1] == 0x21:
+                        pos += 2; raw_cells.append((False, buf[cs:pos]))
+                        if pos < end and buf[pos] == 0x1E: row_rs = True; state["used_rs"] = True; pos += 1; done = True
+                        elif pos + 1 < end and buf[pos] == 0xC2 and buf[pos + 1] == 0xA4: pos += 2; done = True
+                        break
+                    if buf[pos] == 0x1E:
+                        raw_cells.append((False, buf[cs:pos])); row_rs = True; state["used_rs"] = True; pos += 1; done = True; break
+                    if buf[pos] == 0xC2 and pos + 1 < end and buf[pos + 1] == 0xA4:
+                        raw_cells.append((False, buf[cs:pos])); pos += 2; done = True; break
+                    pos += 1
+                is_op = True
             if not is_op:
                 cs = pos
                 while True:
@@ -312,7 +341,7 @@ def _parse_region(buf: bytes, start: int, end: int, state: Dict[str, Any], stric
                         raw_cells.append((False, buf[cs:pos])); pos += 2; done = True; break
                     pos += 1
 
-        is_dir = leading == 0 and len(raw_cells) >= 2 and not raw_cells[0][0] and raw_cells[0][1].startswith(b"$") and any((not op) and cb.startswith(b"!") for op, cb in raw_cells[1:])
+        is_dir = leading == 0 and len(raw_cells) >= 2 and not raw_cells[0][0] and raw_cells[0][1].startswith(b"$") and not raw_cells[0][1].startswith(b"$!") and any((not op) and cb.startswith(b"!") for op, cb in raw_cells[1:])
         if is_dir:
             root_s = raw_cells[0][1][1:].decode("utf-8")
             if strict and not _IDENT_RE.match(root_s): raise ShitDecodeError(f"invalid directive root: {root_s}")
@@ -368,6 +397,7 @@ def _parse_region(buf: bytes, start: int, end: int, state: Dict[str, Any], stric
             for idx, (op, cb) in enumerate(raw_cells):
                 if op: tokens.append(CellToken(cb.decode("utf-8"), True, cb))
                 else:
+                    if cb.startswith(b"$!"): tokens.append(CellToken(cb.decode("utf-8"))); continue
                     if strict and idx == 0 and d == 0 and cb.startswith(b"$"): raise ShitDecodeError("unescaped leading $")
                     tokens.append(CellToken(unescape_cell(cb, strict)))
             state["rows"].append(DataRow(d, tokens, row_rs))
@@ -544,8 +574,8 @@ def _emit_json(ast: Tuple[str, Any], include_header: bool = True, use_rs: bool =
         tag = f"s:{escape_cell(v)}" if k == "s" else f"{k}:{v}" if k in ("n", "b") else f"{k}:"
         if key is None: out.append(f"{COL_SEP * depth}{tag}{sep}")
         else:
-            if key == "": raise ShitDecodeError("empty key not supported in #-depth mode")
-            out.append(f"{COL_SEP * depth}{escape_cell(key)}#{tag}{sep}")
+            kc = "@0!" if key == "" else escape_cell(key)
+            out.append(f"{COL_SEP * depth}{kc}#{tag}{sep}")
         if k == "o":
             for mk, mv in v: emit(mv, depth + 1, mk)
         elif k == "a":
@@ -773,3 +803,37 @@ def sanitize_boundary(raw_text: str) -> str:
     else:
         reb = _repair_cells(core)
     return reb + (BANG if hc else "")
+
+
+def iter_rows(stream, bufsize: int = 65536):
+    """O(1)-memory row reader: delimiters U+00A4 or 0x1E, inert CR/LF, @N! cells may straddle buffer reads."""
+    buf = b""; eof = False
+    while True:
+        i = 0; start = 0; cell_start = True; need_more = False
+        while i < len(buf):
+            c = buf[i:i+1]
+            if cell_start and c == b"@":
+                j = buf.find(b"!", i)
+                if j < 0: need_more = True; break
+                if buf[i+1:j].isdigit():
+                    end = j + 1 + int(buf[i+1:j])
+                    if end > len(buf): need_more = True; break
+                    i = end; cell_start = False; continue
+            if c == b"\x1e":
+                yield buf[start:i].replace(b"\r", b"").replace(b"\n", b"").decode("utf-8")
+                i += 1; start = i; cell_start = True; continue
+            if c == b"\xc2":
+                if i + 1 >= len(buf): need_more = True; break
+                if buf[i+1:i+2] == b"\xa4":
+                    yield buf[start:i].replace(b"\r", b"").replace(b"\n", b"").decode("utf-8")
+                    i += 2; start = i; cell_start = True; continue
+            cell_start = (c == b"#")
+            i += 1
+        buf = buf[start:]
+        if eof:
+            tail = buf.replace(b"\r", b"").replace(b"\n", b"").strip()
+            if tail and tail != b"!": raise ValueError("truncated row at EOF")
+            return
+        chunk = stream.read(bufsize)
+        if not chunk: eof = True
+        buf += chunk

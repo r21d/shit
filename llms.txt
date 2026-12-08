@@ -35,4 +35,11 @@ REFERENCE CODECS & SERVERS (ZERO RUNTIME DEPENDENCIES)
 - codecs/csharp/ShitFrameCodec.cs        C# ReadOnlySpan<byte> reference codec
 - server/go/                             Go SHITSTORM stdio server (zero-dep stdlib)
 - server/ShitServer.csproj               .NET 8 NativeAOT-ready SHITSTORM stdio server
-- cli/shit.ps1                           Standalone PowerShell CLI (enc/dec/json/csv/sanitize)
+- server/ShitUdp.cs                      SHITSTORM UDP transport (auto-chunked datagrams)
+- cli/shit.ps1                           Standalone PowerShell CLI (enc/dec/json/csv/sanitize/udp)
+
+SECTION 12.6 ADDRESS SPANS, UDP, AND SKELETONS
+----------------------------------------------
+- Address spans: $!...#! (leaf path/URL, e.g. $!#etc#nginx#nginx.conf#!) and $!...##! (directory/prefix span) decode verbatim without strict $/#/! escaping errors.
+- UDP transport: ShitUdp.cs and cli/shit.ps1 udp send/listen stream chunked $#!¤ frames over UDP.
+- Skeletons: tests/test_skeleton_python.py, tests/dotnet/UdpTest.csproj, tests/test_win_interop.ps1.
