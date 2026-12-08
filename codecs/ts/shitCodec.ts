@@ -402,7 +402,7 @@ export function jsonStrToShit(jsonText: string, includeHeader = true, useRs = fa
   const parts = includeHeader ? [encodeDirective("shit", ["ver"], [VERSION], useRs), encodeDirective("shit", ["codec", "json"], [VERSION], useRs)] : [];
   const emitVal = (depth: number, key: string | null): void => {
     skip();
-    const pre = COL_SEP.repeat(depth) + (key === null ? "" : `${escape_cell(key)}#`);
+    const pre = COL_SEP.repeat(depth) + (key === null ? "" : `${key === "" ? "@0!" : escape_cell(key)}#`);
     const ch = jsonText[pos];
     if (ch === '"') { parts.push(`${pre}s:${escape_cell(pstr())}${sep}`); return; }
     if (ch === "{") {

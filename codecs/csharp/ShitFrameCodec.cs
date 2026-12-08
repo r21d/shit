@@ -47,6 +47,61 @@ public sealed record StreamResult(string Version, string Codec, List<DirectiveRo
 
 public static class ShitFrameCodec
 {
+    // O(1)-memory streaming row reader (row delim U+00A4 or 0x1E, inert CR/LF, @N! cells may straddle reads).
+    public static IEnumerable<string> StreamRows(System.IO.Stream input, int bufferSize = 65536)
+    {
+        if (bufferSize < 16) bufferSize = 16;
+        var chunk = new byte[bufferSize];
+        var row = new List<byte>();
+        bool cellStart = true;
+        long opaque = 0;   // bytes of an @N! cell still to copy verbatim
+        int pending = 0;   // 0 none, 1 saw '@', 2 reading digits
+        long num = 0;
+        bool pendC2 = false;
+        var raw = new List<byte>(); // bytes after '@' held until '!' confirms an opaque header
+        int n;
+        while ((n = input.Read(chunk, 0, chunk.Length)) > 0)
+        {
+            for (int i = 0; i < n; i++)
+            {
+                byte c = chunk[i];
+                if (opaque > 0) { row.Add(c); opaque--; if (opaque == 0) cellStart = false; continue; }
+                if (pendC2)
+                {
+                    pendC2 = false;
+                    if (c == 0xA4) { yield return Flush(row); cellStart = true; continue; }
+                    row.Add(0xC2); cellStart = false;
+                }
+                if (pending != 0)
+                {
+                    if (c >= (byte)'0' && c <= (byte)'9') { raw.Add(c); num = num * 10 + (c - '0'); pending = 2; if (num > int.MaxValue) throw new ShitFramingException("opaque length too large"); continue; }
+                    if (c == (byte)'!' && pending == 2) { row.AddRange(raw); row.Add(c); raw.Clear(); opaque = num; pending = 0; if (opaque == 0) cellStart = false; continue; }
+                    row.AddRange(raw); raw.Clear(); pending = 0; cellStart = false;
+                    // fall through to normal handling of c
+                }
+                if (c == 0x1E) { yield return Flush(row); cellStart = true; continue; }
+                if (c == 0xC2) { pendC2 = true; continue; }
+                if (c == (byte)'\r' || c == (byte)'\n') continue;
+                if (cellStart && c == (byte)'@') { row.Add(c); pending = 1; num = 0; continue; }
+                row.Add(c);
+                cellStart = c == (byte)'#';
+            }
+        }
+        if (pending != 0 || opaque > 0 || pendC2) throw new ShitFramingException("truncated row at EOF");
+        if (row.Count > 0)
+        {
+            string tail = StrictUtf8.GetString(row.ToArray());
+            if (tail != "!") throw new ShitFramingException("truncated row at EOF");
+        }
+    }
+
+    private static string Flush(List<byte> row)
+    {
+        string s = StrictUtf8.GetString(row.ToArray());
+        row.Clear();
+        return s;
+    }
+
     public const string Version = "6.9";
     public const string RowSep = "\u00a4";
     public const string RowSepRs = "\x1e";
@@ -501,7 +556,7 @@ public static class ShitFrameCodec
         void Emit(JsonElement el, int d, string? k)
         {
             if (d > 0) sb.Append('#', d);
-            if (k is not null) sb.Append(EscapeCell(k)).Append('#');
+            if (k is not null) sb.Append(k.Length == 0 ? "@0!" : EscapeCell(k)).Append('#');
             switch (el.ValueKind)
             {
                 case JsonValueKind.Object: sb.Append("o:").Append(sep); foreach (var p in el.EnumerateObject()) Emit(p.Value, d + 1, p.Name); break;

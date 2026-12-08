@@ -582,8 +582,8 @@ function ConvertTo-ShitJson {
         param($nd, [int]$depth, $key)
         if ($depth -gt 0) { [void]$sb.Append([char]'#', $depth) }
         if ($null -ne $key) {
-            if ($key -eq '') { throw 'ShitDecodeError: empty object key not supported in #-depth mode' }
-            [void]$sb.Append((ConvertTo-ShitCell -Value $key)).Append('#')
+            if ($key -eq '') { [void]$sb.Append('@0!').Append('#') }
+            else { [void]$sb.Append((ConvertTo-ShitCell -Value $key)).Append('#') }
         }
         if ($nd.Kind -eq 'o') { [void]$sb.Append('o:').Append($sep); foreach ($m in $nd.Value) { & $emit $m.Val ($depth + 1) $m.Key } }
         elseif ($nd.Kind -eq 'a') { [void]$sb.Append('a:').Append($sep); foreach ($el in $nd.Value) { & $emit $el ($depth + 1) $null } }
@@ -822,6 +822,28 @@ function Repair-ShitBoundary {
     if ($hc) { return ($reb + '!') }; return $reb
 }
 
+function ConvertTo-ShitTabObjects {
+    # Pipeline objects -> single-line tab sheet. Columns = property names of the first object.
+    [CmdletBinding()]
+    param([Parameter(ValueFromPipeline = $true)]$InputObject, [bool]$IncludeHeader = $true, [switch]$UseRecordSeparator)
+    begin { $items = New-Object System.Collections.Generic.List[object] }
+    process { if ($null -ne $InputObject) { $items.Add($InputObject) } }
+    end {
+        $cols = [string[]]@()
+        if ($items.Count -gt 0) { $cols = [string[]]@($items[0].PSObject.Properties | ForEach-Object { $_.Name }) }
+        $rows = New-Object System.Collections.Generic.List[object]
+        foreach ($o in $items) {
+            $vals = New-Object System.Collections.Generic.List[string]
+            foreach ($c in $cols) {
+                $pv = $o.PSObject.Properties[$c]
+                if ($null -eq $pv -or $null -eq $pv.Value) { $vals.Add('') } else { $vals.Add([string]$pv.Value) }
+            }
+            $rows.Add([string[]]$vals.ToArray())
+        }
+        ConvertTo-ShitTab -Columns $cols -Rows ([object[]]$rows.ToArray()) -IncludeHeader $IncludeHeader -UseRecordSeparator:$UseRecordSeparator
+    }
+}
+
 Export-ModuleMember -Function @(
     'ConvertTo-ShitCell', 'ConvertFrom-ShitCell', 'ConvertTo-ShitOpaqueCell',
     'ConvertTo-ShitFrame', 'ConvertFrom-ShitFrame', 'ConvertFrom-ShitStream',
@@ -829,5 +851,5 @@ Export-ModuleMember -Function @(
     'ConvertTo-ShitFramedStream', 'ConvertTo-ShitKv', 'ConvertFrom-ShitKv',
     'ConvertTo-ShitTab', 'ConvertFrom-ShitTab', 'ConvertTo-ShitJson',
     'ConvertFrom-ShitJson', 'ConvertTo-ShitXml', 'ConvertFrom-ShitXml',
-    'Repair-ShitBoundary'
+    'Repair-ShitBoundary', 'ConvertTo-ShitTabObjects'
 )

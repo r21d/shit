@@ -40,6 +40,27 @@ case "$cmd" in
     printf '%s\n' 'shit v6.9 (r21d) https://shit.r21d.com'
     exit 0
     ;;
+  lua)
+    lua_bin=""
+    for n in luajit lua lua5.4 lua5.3; do
+      if command -v "$n" >/dev/null 2>&1; then lua_bin=$(command -v "$n"); break; fi
+    done
+    if [ -z "$lua_bin" ]; then
+      printf '%s' 'err#nolua#luajit·or·lua·not·on·PATH¤'
+      exit 127
+    fi
+    lua_dir=""
+    for c in "$here/../codecs/lua" "$here/codecs/lua"; do
+      if [ -f "$c/shit_codec.lua" ]; then lua_dir=$c; break; fi
+    done
+    if [ -z "$lua_dir" ]; then printf '%s' 'err#fail#shit_codec.lua·not·found¤'; exit 1; fi
+    if [ "$#" -gt 0 ]; then payload=$*; else payload=$(cat); fi
+    payload=$(printf '%s' "$payload" | tr -d '\r\n')
+    case "$payload" in call#*) ;; *) payload="call#lua#lua.exec#$payload" ;; esac
+    case "$payload" in *¤|*"$(printf '\036')") ;; *) payload="$payload¤" ;; esac
+    printf '%s' "$payload" | SHIT_LUA_DIR=$lua_dir "$lua_bin" -e 'package.path=os.getenv("SHIT_LUA_DIR").."/?.lua;"..package.path io.write(require("shit_codec").run_wire(io.read("*a")))'
+    exit $?
+    ;;
   server)
     go_bin=${SHIT_GO:-}
     if [ -z "$go_bin" ]; then
