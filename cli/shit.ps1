@@ -283,6 +283,32 @@ try {
             $stdout.Write($bytes, 0, $bytes.Length)
             $stdout.Flush()
         }
+        'run' {
+            $wire = (Read-Payload -Rest $rest) -replace "[\r\n]", ''
+            if ([string]::IsNullOrWhiteSpace($wire)) {
+                Write-ShitErr -Code 'empty' -Message 'empty payload'
+                exit 2
+            }
+            $scriptText = $null
+            if ($wire.StartsWith('$shit#') -and $wire.Contains('#codec#json#!')) {
+                $jsonStr = ConvertFrom-ShitJson -Wire $wire
+                $obj = $jsonStr | ConvertFrom-Json
+                if ($null -ne $obj.PSObject.Properties['script']) {
+                    $scriptText = [string]$obj.script
+                } else {
+                    throw 'json payload missing "script" field'
+                }
+            } elseif ($wire.StartsWith('$') -and -not $wire.StartsWith('$shit#')) {
+                $f = ConvertFrom-ShitFrame -FrameText $wire
+                $scriptText = ConvertFrom-ShitCell -Wire $f.Payload -Strict $false
+            } else {
+                $scriptText = ConvertFrom-ShitCell -Wire $wire -Strict $false
+            }
+            $global:LASTEXITCODE = 0
+            & ([scriptblock]::Create($scriptText))
+            if ($null -ne $LASTEXITCODE) { exit [int]$LASTEXITCODE }
+            exit 0
+        }
         'sanitize' { Write-Canonical (Repair-ShitBoundary -RawText (Read-Payload -Rest $rest)) }
         'check' {
             $text = Read-Payload -Rest $rest
@@ -291,7 +317,7 @@ try {
             Write-Canonical (ConvertTo-ShitRow -Cells @('status', 'ok', 'rows', [string]$res.Rows.Count, 'directives', [string]$res.Directives.Count, 'rawlf', [string]$lf))
         }
         default {
-            Write-Canonical (ConvertTo-ShitRow -Cells @('err', 'usage', 'enc dec json unjson xml unxml tab csv sanitize boot check'))
+            Write-Canonical (ConvertTo-ShitRow -Cells @('err', 'usage', 'enc dec json unjson xml unxml tab csv run sanitize boot check'))
             exit 2
         }
     }
