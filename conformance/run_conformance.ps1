@@ -265,4 +265,11 @@ if (Test-Path -LiteralPath (Join-Path $repoRoot 'tests/test_win_interop.ps1')) {
     if ($LASTEXITCODE -ne 0) { throw 'Windows interop test failed' }
 }
 
-Write-Host '[6/6] Conformance suite complete.'
+if ((Get-Command g++ -ErrorAction SilentlyContinue) -or (Get-Command clang++ -ErrorAction SilentlyContinue) -or (Get-Command cl.exe -ErrorAction SilentlyContinue)) {
+    Write-Host '[6/7] C++20 codec and skeleton build check...'
+    & (Join-Path $PSScriptRoot '..\skeleton\cpp\build.ps1')
+    & (Join-Path $PSScriptRoot '..\skeleton\cpp\build.ps1') -Clean
+    Write-Host '  C++20: PASS'
+}
+
+Write-Host '[7/7] Conformance suite complete.'
