@@ -1,0 +1,604 @@
+import express from 'express';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { AIMCP_CONTRACTS, type CapabilityId } from './src/app/o/aimcp.contracts';
+import { AgentScopeRegistry, KNOWN_P_DOMAINS } from './src/app/o/agent-scope';
+import { HeadlessTableRouter } from './src/app/o/headless-table-router';
+import { O_CONTRACT } from './src/app/o/O';
+import { packShitCell } from './src/app/o/shit-pack.util';
+import {
+  runBoundaryCleanup,
+  runConformanceSuite,
+  validateProtocolPayload,
+} from './src/app/o/protocol-validator';
+import {
+  jsonStrToShit,
+  shitToJsonStr,
+  shitToXml,
+  utf8ByteLength,
+  xmlToShit,
+} from './codecs/ts/shitCodec';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const PORT = Number(process.env.PORT) || 3000;
+const IS_PROD = process.env.NODE_ENV === 'production';
+
+function readRepoFile(relPath: string): string {
+  return fs.readFileSync(path.join(__dirname, relPath), 'utf8');
+}
+
+function sha256Hex(text: string): string {
+  return crypto.createHash('sha256').update(text, 'utf8').digest('hex');
+}
+
+const SPOOL_REL_PATH = '.ax_state/shitshow_spool.shit';
+const SPOOL_FILE_PATH = path.join(__dirname, SPOOL_REL_PATH);
+
+interface VisualBeaconRecord {
+  readonly seq: number;
+  readonly source: string;
+  readonly targetWorker: string;
+  readonly sha256Hex: string;
+  readonly dim: string;
+  readonly mime: string;
+  readonly decodedBytes: number;
+  readonly verifiedSha256: boolean;
+  readonly throttled: boolean;
+  readonly receivedTs: number;
+}
+
+async function startServer(): Promise<void> {
+  const app = express();
+  const agentScopeRegistry = new AgentScopeRegistry();
+  const headlessTableRouter = new HeadlessTableRouter(agentScopeRegistry);
+  const recentVisualBeacons: VisualBeaconRecord[] = [];
+  let visualBeaconSeq = 0;
+
+  const buildSpoolSnapshot = (): string => {
+    const scopeWire = agentScopeRegistry.serializeToShit();
+    const tableWire = headlessTableRouter.serializeAllToShit();
+    return `${scopeWire}\n${tableWire}`;
+  };
+
+  const flushSpoolToDisk = (): { filePath: string; bytes: number; sha256: string; wire: string } => {
+    const wire = buildSpoolSnapshot();
+    fs.mkdirSync(path.dirname(SPOOL_FILE_PATH), { recursive: true });
+    fs.writeFileSync(SPOOL_FILE_PATH, wire, 'utf8');
+    return {
+      filePath: SPOOL_REL_PATH,
+      bytes: utf8ByteLength(wire),
+      sha256: sha256Hex(wire),
+      wire,
+    };
+  };
+
+  const restoreSpoolFromDisk = (): void => {
+    try {
+      if (fs.existsSync(SPOOL_FILE_PATH)) {
+        const raw = fs.readFileSync(SPOOL_FILE_PATH, 'utf8');
+        agentScopeRegistry.restoreFromShit(raw);
+        headlessTableRouter.restoreAllFromShit(raw);
+      } else {
+        flushSpoolToDisk();
+      }
+    } catch {
+      flushSpoolToDisk();
+    }
+  };
+
+  restoreSpoolFromDisk();
+
+  // Periodic background scour: repeats any un-ACKed, non-muted ticket while honoring per-agent throttles
+  const scourInterval = setInterval(() => {
+    const rows = headlessTableRouter.readSortedRows();
+    const hasUnacked = rows.some((r) => r.ackState !== 'ACKED' && r.loopMode !== 'muted' && r.status !== 'MUTED');
+    if (!hasUnacked) return;
+    const report = headlessTableRouter.scourUnackedTickets('ax-bg-scour');
+    if (report.repeatedIds.length > 0 || report.throttledIds.length > 0) {
+      flushSpoolToDisk();
+    }
+  }, 15000);
+  scourInterval.unref();
+
+  app.use(express.json({ limit: '1mb' }));
+  app.use(express.text({ type: ['text/plain', 'application/vnd.r21d.shit'], limit: '1mb' }));
+
+  // 1. Agent Discovery & Specification Static Endpoints
+  const specFiles: Array<{ route: string; file: string; contentType: string }> = [
+    { route: '/SPEC.txt', file: 'SPEC.txt', contentType: 'text/plain; charset=utf-8' },
+    { route: '/BOOTSTRAP.shit', file: 'BOOTSTRAP.shit', contentType: 'application/vnd.r21d.shit; charset=utf-8' },
+    { route: '/MANIFEST.shit', file: 'MANIFEST.shit', contentType: 'application/vnd.r21d.shit; charset=utf-8' },
+    { route: '/llms.txt', file: 'llms.txt', contentType: 'text/plain; charset=utf-8' },
+    { route: '/llms-full.txt', file: 'llms-full.txt', contentType: 'text/plain; charset=utf-8' },
+    { route: '/AGENTS.md', file: 'AGENTS.md', contentType: 'text/markdown; charset=utf-8' },
+    { route: '/NOTICE', file: 'NOTICE', contentType: 'text/plain; charset=utf-8' },
+  ];
+
+  for (const spec of specFiles) {
+    app.get(spec.route, (_req, res) => {
+      try {
+        const content = readRepoFile(spec.file);
+        res.setHeader('Content-Type', spec.contentType);
+        res.setHeader('X-SHIT-Version', '6.9');
+        res.send(content);
+      } catch {
+        res.status(404).send('Not found');
+      }
+    });
+  }
+
+  // 2. Verifiable AX Endpoints for Incoming Agents
+  app.get('/api/ax/health', (_req, res) => {
+    res.json({
+      status: 'ok',
+      protocol: 'SHIT/6.9',
+      codec: 'ts-rosetta-6.9',
+      spoolFile: SPOOL_REL_PATH,
+      uptimeSec: Math.round(process.uptime()),
+      endpoints: [
+        'GET /api/ax/health',
+        'GET /api/ax/manifest',
+        'GET /api/ax/scopes',
+        'GET /api/ax/table',
+        'POST /api/ax/table/scour',
+        'GET /api/ax/spool',
+        'GET /api/ax/visuals',
+        'POST /api/ax/dispatch',
+        'POST /api/ax/validate',
+        'POST /api/ax/sanitize',
+        'POST /api/ax/transform',
+        'GET /api/ax/conformance',
+      ],
+    });
+  });
+
+  app.get('/api/ax/manifest', (req, res) => {
+    if (req.query.format === 'shit') {
+      const capRows = Object.values(AIMCP_CONTRACTS)
+        .map((c) => `cap#${c.id}#${c.pDomain}#${c.maxFrameBytes}#${c.inboundVerbs.join(',')}\u00a4`)
+        .join('');
+      const wire =
+        `$shit#ver#!6.9\u00a4$shit#codec#storm#!6.9\u00a4` +
+        `manifest#U2AX·Looking·Glass#ws://127.0.0.1:24102\u00a4` +
+        `${capRows}` +
+        `ep#scopes#/api/ax/scopes\u00a4ep#table#/api/ax/table\u00a4ep#scour#/api/ax/table/scour\u00a4ep#spool#/api/ax/spool\u00a4ep#visuals#/api/ax/visuals\u00a4ep#dispatch#/api/ax/dispatch\u00a4ep#validate#/api/ax/validate\u00a4ep#sanitize#/api/ax/sanitize\u00a4ep#conformance#/api/ax/conformance\u00a4!`;
+      res.setHeader('Content-Type', 'application/vnd.r21d.shit; charset=utf-8');
+      res.send(wire);
+      return;
+    }
+
+    res.json({
+      name: 'U2AX // AX Looking Glass',
+      version: O_CONTRACT.version,
+      transportUrl: O_CONTRACT.transportUrl,
+      spoolFile: SPOOL_REL_PATH,
+      modalities: O_CONTRACT.modalities,
+      knownPDomains: KNOWN_P_DOMAINS,
+      contracts: AIMCP_CONTRACTS,
+      routes: ['/glass', '/table', '/av', '/radio', '/gate', '/pty', '/cores', '/culture', '/protos'],
+      endpoints: {
+        scopes: { method: 'GET', path: '/api/ax/scopes' },
+        table: { method: 'GET', path: '/api/ax/table' },
+        scour: { method: 'POST', path: '/api/ax/table/scour' },
+        spool: { method: 'GET', path: '/api/ax/spool' },
+        visuals: { method: 'GET', path: '/api/ax/visuals' },
+        dispatch: {
+          method: 'POST',
+          path: '/api/ax/dispatch',
+          verbs: [
+            'agent_scope',
+            'agent_throttle',
+            'param_grid',
+            'visual_beacon',
+            'table_select',
+            'col_filter',
+            'weight_sort',
+            'assign',
+            'clip_trigger',
+            'ticket_ack',
+            'ticket_scour',
+          ],
+        },
+        validate: { method: 'POST', path: '/api/ax/validate', accepts: ['application/json', 'application/vnd.r21d.shit', 'text/plain'] },
+        sanitize: { method: 'POST', path: '/api/ax/sanitize', accepts: ['application/json', 'text/plain'] },
+        transform: { method: 'POST', path: '/api/ax/transform', modes: ['json->shit', 'shit->json', 'xml->shit', 'shit->xml'] },
+        conformance: { method: 'GET', path: '/api/ax/conformance' },
+      },
+    });
+  });
+
+  app.get('/api/ax/scopes', (req, res) => {
+    const bindings = agentScopeRegistry.listBindings();
+    const grid = agentScopeRegistry.listGrid();
+    const edges = agentScopeRegistry.listEdges();
+
+    if (req.query.format === 'shit') {
+      const rows = bindings
+        .map(
+          (b) =>
+            `scope#${b.agentId}#P:${b.pDomain}#core=${b.coreBinding}#throttle=${b.throttlePct}#resp=${packShitCell(b.responsibility)}\u00a4`
+        )
+        .join('');
+      res.setHeader('Content-Type', 'application/vnd.r21d.shit; charset=utf-8');
+      res.send(`$#!scopes#6.9\u00a4${rows}!`);
+      return;
+    }
+
+    res.json({
+      knownPDomains: KNOWN_P_DOMAINS,
+      bindings,
+      liveParamGrid: grid,
+      recentEdges: edges.slice(0, 20),
+    });
+  });
+
+  app.get('/api/ax/table', (req, res) => {
+    const requestedTable = typeof req.query.table === 'string' && req.query.table.trim()
+      ? req.query.table.trim()
+      : undefined;
+    const meta = headlessTableRouter.getTableMeta(requestedTable);
+    const rows = headlessTableRouter.readSortedRows(meta.tableName);
+    const wire = headlessTableRouter.renderActiveTableWire(meta.tableName);
+
+    if (req.query.format === 'shit') {
+      res.setHeader('Content-Type', 'application/vnd.r21d.shit; charset=utf-8');
+      res.send(wire);
+      return;
+    }
+
+    res.json({
+      activeTable: headlessTableRouter.getActiveTableName(),
+      meta,
+      tables: headlessTableRouter.listTableNames(),
+      rows,
+      bindings: agentScopeRegistry.listBindings(),
+      spoolFile: SPOOL_REL_PATH,
+      wire,
+    });
+  });
+
+  app.post('/api/ax/table/scour', (req, res) => {
+    const isText = typeof req.body === 'string';
+    const sessionId = !isText && typeof req.body?.sessionId === 'string' ? req.body.sessionId : 'ax-http-scour';
+    const report = headlessTableRouter.scourUnackedTickets(sessionId);
+    const spool = flushSpoolToDisk();
+
+    if (req.query.format === 'shit') {
+      res.setHeader('Content-Type', 'application/vnd.r21d.shit; charset=utf-8');
+      res.send(report.wire);
+      return;
+    }
+
+    res.json({
+      ...report,
+      meta: headlessTableRouter.getTableMeta(),
+      rows: headlessTableRouter.readSortedRows(),
+      bindings: agentScopeRegistry.listBindings(),
+      spool: {
+        filePath: spool.filePath,
+        bytes: spool.bytes,
+        sha256: spool.sha256,
+      },
+    });
+  });
+
+  app.get('/api/ax/spool', (req, res) => {
+    if (!fs.existsSync(SPOOL_FILE_PATH)) {
+      flushSpoolToDisk();
+    }
+    const wire = fs.readFileSync(SPOOL_FILE_PATH, 'utf8');
+
+    if (req.query.format === 'shit') {
+      res.setHeader('Content-Type', 'application/vnd.r21d.shit; charset=utf-8');
+      res.send(wire);
+      return;
+    }
+
+    res.json({
+      filePath: SPOOL_REL_PATH,
+      absolutePath: SPOOL_FILE_PATH,
+      bytes: utf8ByteLength(wire),
+      sha256: sha256Hex(wire),
+      activeTable: headlessTableRouter.getActiveTableName(),
+      rowCount: headlessTableRouter.readSortedRows().length,
+      wire,
+    });
+  });
+
+  app.get('/api/ax/visuals', (req, res) => {
+    if (req.query.format === 'shit') {
+      const rows = recentVisualBeacons
+        .map(
+          (v) =>
+            `visual_hdr#${v.seq}#src=${v.source}#target=${v.targetWorker}#sha256=${v.sha256Hex}#dim=${v.dim}#bytes=${v.decodedBytes}#verified=${v.verifiedSha256 ? 1 : 0}\u00a4`
+        )
+        .join('');
+      res.setHeader('Content-Type', 'application/vnd.r21d.shit; charset=utf-8');
+      res.send(`$#!visuals#6.9\u00a4${rows}!`);
+      return;
+    }
+
+    res.json({
+      count: recentVisualBeacons.length,
+      beacons: recentVisualBeacons,
+    });
+  });
+
+  app.post('/api/ax/dispatch', (req, res) => {
+    const isText = typeof req.body === 'string';
+    const frame: string = isText ? req.body : typeof req.body?.frame === 'string' ? req.body.frame : '';
+    const sessionId: string = !isText && typeof req.body?.sessionId === 'string' ? req.body.sessionId : 'ax-agent';
+
+    if (!frame) {
+      res.status(400).json({ valid: false, error: 'Missing dispatch frame' });
+      return;
+    }
+
+    if (frame.includes('visual_beacon#')) {
+      const seg = frame
+        .replace(/\r?\n/g, '')
+        .split('\u00a4')
+        .find((s) => s.startsWith('visual_beacon#')) ?? '';
+      const kv: Record<string, string> = {};
+      for (const cell of seg.split('#').slice(1)) {
+        const eq = cell.indexOf('=');
+        if (eq > 0) kv[cell.slice(0, eq)] = cell.slice(eq + 1);
+      }
+
+      const source = kv['src'] || 'camera';
+      const targetWorker = kv['target'] || 'TERESA';
+      const sha256HexClient = (kv['sha256'] || '').toLowerCase();
+      const dim = kv['dim'] || '0x0';
+      const mime = kv['mime'] || 'image/jpeg';
+      const b64 = kv['b64'] || '';
+      const rawBuf = b64 ? Buffer.from(b64, 'base64') : Buffer.alloc(0);
+      const serverSha = b64 ? crypto.createHash('sha256').update(rawBuf).digest('hex') : sha256HexClient;
+      const verifiedSha256 = sha256HexClient.length === 64 && serverSha === sha256HexClient;
+
+      const throttleCheck = agentScopeRegistry.isThrottledNow(targetWorker);
+      if (!throttleCheck.throttled) {
+        agentScopeRegistry.markDispatched(targetWorker);
+        agentScopeRegistry.recordEdge(
+          `O:visual:${source}`,
+          `S:${targetWorker}`,
+          'studio_dsp_96k',
+          sessionId,
+          `sha256=${serverSha.slice(0, 16)}`
+        );
+      }
+
+      const record: VisualBeaconRecord = {
+        seq: ++visualBeaconSeq,
+        source,
+        targetWorker,
+        sha256Hex: serverSha,
+        dim,
+        mime,
+        decodedBytes: rawBuf.byteLength,
+        verifiedSha256,
+        throttled: throttleCheck.throttled,
+        receivedTs: Math.floor(Date.now() / 1000),
+      };
+      recentVisualBeacons.unshift(record);
+      if (recentVisualBeacons.length > 24) recentVisualBeacons.length = 24;
+
+      const spool = flushSpoolToDisk();
+      const ackFrame = throttleCheck.throttled
+        ? `ctl#0#HALT#THROTTLED:${packShitCell(throttleCheck.reason ?? targetWorker)}\u00a4`
+        : `visual_ok#${record.seq}#src=${source}#target=${targetWorker}#sha256=${serverSha}#bytes=${rawBuf.byteLength}#verified=${verifiedSha256 ? 1 : 0}\u00a4`;
+
+      if (req.query.format === 'shit') {
+        res.setHeader('Content-Type', 'application/vnd.r21d.shit; charset=utf-8');
+        res.status(verifiedSha256 ? 200 : 422).send(ackFrame);
+        return;
+      }
+
+      res.status(verifiedSha256 ? 200 : 422).json({
+        handled: true,
+        valid: verifiedSha256,
+        ackFrame,
+        beacon: record,
+        recentVisualBeacons,
+        bindings: agentScopeRegistry.listBindings(),
+        spool: { filePath: spool.filePath, bytes: spool.bytes, sha256: spool.sha256 },
+      });
+      return;
+    }
+
+    const scopeOutcome = agentScopeRegistry.dispatchFrame(frame, sessionId);
+    if (scopeOutcome.handled) {
+      const spool = flushSpoolToDisk();
+      if (req.query.format === 'shit') {
+        res.setHeader('Content-Type', 'application/vnd.r21d.shit; charset=utf-8');
+        res.status(scopeOutcome.valid ? 200 : 422).send(scopeOutcome.ackFrame);
+        return;
+      }
+
+      res.status(scopeOutcome.valid ? 200 : 422).json({
+        ...scopeOutcome,
+        bindings: agentScopeRegistry.listBindings(),
+        liveParamGrid: agentScopeRegistry.listGrid(),
+        tableMeta: headlessTableRouter.getTableMeta(),
+        tableRows: headlessTableRouter.readSortedRows(),
+        tableWire: headlessTableRouter.renderActiveTableWire(),
+        spool: { filePath: spool.filePath, bytes: spool.bytes, sha256: spool.sha256 },
+      });
+      return;
+    }
+
+    const tableOutcome = headlessTableRouter.dispatchVerb(frame, sessionId);
+    if (tableOutcome.handled) {
+      const spool = flushSpoolToDisk();
+      if (req.query.format === 'shit') {
+        res.setHeader('Content-Type', 'application/vnd.r21d.shit; charset=utf-8');
+        res.status(tableOutcome.valid ? 200 : 422).send(tableOutcome.tableWire);
+        return;
+      }
+
+      res.status(tableOutcome.valid ? 200 : 422).json({
+        ...tableOutcome,
+        bindings: agentScopeRegistry.listBindings(),
+        liveParamGrid: agentScopeRegistry.listGrid(),
+        tableMeta: tableOutcome.meta,
+        tableRows: tableOutcome.rows,
+        spool: { filePath: spool.filePath, bytes: spool.bytes, sha256: spool.sha256 },
+      });
+      return;
+    }
+
+    res.status(422).json({
+      handled: false,
+      valid: false,
+      error:
+        'Unsupported dispatch verb (expected agent_scope#, agent_throttle#, param_grid#, visual_beacon#, table_select#, col_filter#, weight_sort#, assign#, clip_trigger#, ticket_ack#, or ticket_scour#)',
+    });
+  });
+
+  app.post('/api/ax/validate', (req, res) => {
+    const isText = typeof req.body === 'string';
+    const wire = isText ? req.body : typeof req.body?.wire === 'string' ? req.body.wire : '';
+    const strict = isText ? req.query.strict !== 'false' : req.body?.strict !== false;
+    const capabilityId = (isText ? req.query.capability : req.body?.capability) as CapabilityId | undefined;
+
+    if (!wire) {
+      res.status(400).json({ valid: false, errors: ['Missing wire payload'] });
+      return;
+    }
+
+    if (capabilityId && !(capabilityId in AIMCP_CONTRACTS)) {
+      res.status(400).json({ valid: false, errors: [`Unknown capability '${capabilityId}'`] });
+      return;
+    }
+
+    const report = validateProtocolPayload(wire, { strict, capabilityId: capabilityId ?? null });
+    const digest = sha256Hex(wire);
+
+    if (req.query.format === 'shit') {
+      res.setHeader('Content-Type', 'application/vnd.r21d.shit; charset=utf-8');
+      if (report.valid) {
+        res.send(`$#!validate_ok#6.9\u00a4bytes#${report.canonicalUtf8Bytes}\u00a4rows#${report.rowCount}\u00a4codec#${report.codec}\u00a4sha256#${digest}\u00a4!`);
+      } else {
+        res.status(422).send(`$#!validate_err#6.9\u00a4err#${report.errors.join(';').replace(/ /g, '\u00b7')}\u00a4sha256#${digest}\u00a4!`);
+      }
+      return;
+    }
+
+    res.status(report.valid ? 200 : 422).json({
+      sha256: digest,
+      ...report,
+    });
+  });
+
+  app.post('/api/ax/sanitize', (req, res) => {
+    const isText = typeof req.body === 'string';
+    const raw = isText ? req.body : typeof req.body?.raw === 'string' ? req.body.raw : '';
+
+    if (!raw) {
+      res.status(400).json({ error: 'Missing raw payload to sanitize' });
+      return;
+    }
+
+    const report = runBoundaryCleanup(raw);
+    const inputSha256 = sha256Hex(raw);
+    const outputSha256 = sha256Hex(report.sanitizedWire);
+
+    if (req.query.format === 'shit') {
+      res.setHeader('Content-Type', 'application/vnd.r21d.shit; charset=utf-8');
+      res.send(report.sanitizedWire);
+      return;
+    }
+
+    res.json({
+      inputSha256,
+      outputSha256,
+      ...report,
+    });
+  });
+
+  app.post('/api/ax/transform', (req, res) => {
+    const mode = String(req.body?.mode ?? 'json->shit');
+    const payload = typeof req.body?.payload === 'string' ? req.body.payload : '';
+
+    if (!payload) {
+      res.status(400).json({ error: 'Missing payload' });
+      return;
+    }
+
+    try {
+      let output = '';
+      if (mode === 'json->shit') output = jsonStrToShit(payload, true, false);
+      else if (mode === 'shit->json') output = JSON.stringify(JSON.parse(shitToJsonStr(payload, true)), null, 2);
+      else if (mode === 'xml->shit') output = xmlToShit(payload, true, false);
+      else if (mode === 'shit->xml') output = shitToXml(payload, true);
+      else {
+        res.status(400).json({ error: `Unsupported transform mode: ${mode}` });
+        return;
+      }
+
+      const sourceBytes = utf8ByteLength(payload);
+      const outputBytes = utf8ByteLength(output);
+      res.json({
+        mode,
+        sourceBytes,
+        outputBytes,
+        deltaPercent: sourceBytes > 0 ? Number((((outputBytes - sourceBytes) / sourceBytes) * 100).toFixed(1)) : 0,
+        output,
+      });
+    } catch (err) {
+      res.status(422).json({
+        mode,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  app.get('/api/ax/conformance', (req, res) => {
+    try {
+      const vectors = JSON.parse(readRepoFile('conformance/vectors.json')) as Record<string, unknown>;
+      const stormVectors = JSON.parse(readRepoFile('conformance/storm_vectors.json')) as {
+        vectors?: Array<Record<string, unknown>>;
+      };
+      const suite = runConformanceSuite(vectors, stormVectors);
+
+      if (req.query.format === 'shit') {
+        res.setHeader('Content-Type', 'application/vnd.r21d.shit; charset=utf-8');
+        res.send(`$#!conformance#6.9\u00a4passed#${suite.passed}\u00a4failed#${suite.failed}\u00a4total#${suite.total}\u00a4ms#${suite.durationMs}\u00a4!`);
+        return;
+      }
+
+      res.json(suite);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  if (!IS_PROD) {
+    const { createServer } = await import('vite');
+    const vite = await createServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.join(__dirname, 'dist');
+    app.use(express.static(distDir));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`AX Looking Glass listening on http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('Failed to start AX Looking Glass server:', err);
+  process.exit(1);
+});
