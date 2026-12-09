@@ -237,27 +237,75 @@ function parseRegion(buf: Uint8Array, start: number, end: number, st: PState, st
       }
     }
 
-    const isDir = leading === 0 && rawCells.length >= 2 && !rawCells[0][0] && rawCells[0][1][0] === 0x24 && rawCells.slice(1).some(([op, cb]) => !op && cb[0] === 0x21);
+    const isDir = leading === 0 && rawCells.length >= 2 && !rawCells[0][0] && rawCells[0][1][0] === 0x24 && !(rawCells[0][1].length >= 2 && rawCells[0][1][1] === 0x21) && rawCells.slice(1).some(([op, cb]) => !op && cb[0] === 0x21);
     if (isDir) {
-      const rName = decodeUtf8(rawCells[0][1].subarray(1));
-      if (strict && !IDENT_RE.test(rName)) throw new ShitDecodeError(`invalid directive root: ${rName}`);
-      const root = "$" + rName, ctx: string[] = [];
-      let bIdx = -1;
-      for (let i = 1; i < rawCells.length; i++) {
-        const [op, cb] = rawCells[i];
-        if (!op && cb[0] === 0x21) { bIdx = i; break; }
-        if (op) throw new ShitDecodeError("opaque cell in directive context");
-        const cs = decodeUtf8(cb);
-        if (strict && !IDENT_RE.test(cs)) throw new ShitDecodeError(`invalid ident: ${cs}`);
-        ctx.push(cs);
-      }
+      const ctx: string[] = [];
       const vals: string[] = [], toks: CellToken[] = [];
-      const v0 = unescape_cell(rawCells[bIdx][1].subarray(1), strict);
-      vals.push(v0); toks.push({ value: v0, isOpaque: false });
-      for (let i = bIdx + 1; i < rawCells.length; i++) {
-        const [op, cb] = rawCells[i];
-        if (op) { const sv = decodeUtf8(cb); vals.push(sv); toks.push({ value: sv, isOpaque: true, rawBytes: cb }); }
-        else { const sv = unescape_cell(cb, strict); vals.push(sv); toks.push({ value: sv, isOpaque: false }); }
+      let root = "";
+      const isSlug = rawCells[0][1].length === 1 && !rawCells[1][0] && rawCells[1][1].length >= 1 && rawCells[1][1][0] === 0x21;
+      if (isSlug) {
+        const vb = rawCells[1][1].subarray(1);
+        let vStart = 2;
+        if (vb.length === 0) {
+          root = "$#!";
+        } else {
+          const verb = decodeUtf8(vb);
+          if (strict && !IDENT_RE.test(verb)) throw new ShitDecodeError(`invalid ident: ${verb}`);
+          if (verb === "sym") {
+            root = "$sym";
+            if (rawCells.length >= 4) {
+              if (rawCells[2][0]) throw new ShitDecodeError("opaque cell in directive context");
+              const cs = decodeUtf8(rawCells[2][1]);
+              if (strict && !IDENT_RE.test(cs)) throw new ShitDecodeError(`invalid ident: ${cs}`);
+              ctx.push(cs); vStart = 3;
+            }
+          } else if (verb === "tab" || verb === "json" || verb === "xml" || verb === "kv" || verb === "storm" || verb === "raw") {
+            root = "$shit"; ctx.push("codec", verb);
+          } else if (verb === "ver" || verb === "boot" || verb === "name" || verb === "req") {
+            root = "$shit"; ctx.push(verb);
+          } else if (verb === "codec" || verb === "wire" || verb === "chk" || verb === "delim" || verb === "rule" || verb === "ai") {
+            root = "$shit"; ctx.push(verb);
+            if (rawCells.length >= 4) {
+              if (rawCells[2][0]) throw new ShitDecodeError("opaque cell in directive context");
+              const cs = decodeUtf8(rawCells[2][1]);
+              if (strict && !IDENT_RE.test(cs)) throw new ShitDecodeError(`invalid ident: ${cs}`);
+              ctx.push(cs); vStart = 3;
+            }
+          } else {
+            root = "$#!"; ctx.push(verb);
+          }
+        }
+        if (vStart >= rawCells.length) {
+          vals.push(""); toks.push({ value: "", isOpaque: false });
+        } else {
+          for (let i = vStart; i < rawCells.length; i++) {
+            const [op, cb] = rawCells[i];
+            if (op) { const sv = decodeUtf8(cb); vals.push(sv); toks.push({ value: sv, isOpaque: true, rawBytes: cb }); }
+            else if (cb.length >= 2 && cb[0] === 0x24 && cb[1] === 0x21) { const sv = decodeUtf8(cb); vals.push(sv); toks.push({ value: sv, isOpaque: false }); }
+            else { const sv = unescape_cell(cb, strict); vals.push(sv); toks.push({ value: sv, isOpaque: false }); }
+          }
+        }
+      } else {
+        const rName = decodeUtf8(rawCells[0][1].subarray(1));
+        if (strict && !IDENT_RE.test(rName)) throw new ShitDecodeError(`invalid directive root: ${rName}`);
+        root = "$" + rName;
+        let bIdx = -1;
+        for (let i = 1; i < rawCells.length; i++) {
+          const [op, cb] = rawCells[i];
+          if (!op && cb[0] === 0x21) { bIdx = i; break; }
+          if (op) throw new ShitDecodeError("opaque cell in directive context");
+          const cs = decodeUtf8(cb);
+          if (strict && !IDENT_RE.test(cs)) throw new ShitDecodeError(`invalid ident: ${cs}`);
+          ctx.push(cs);
+        }
+        const v0 = unescape_cell(rawCells[bIdx][1].subarray(1), strict);
+        vals.push(v0); toks.push({ value: v0, isOpaque: false });
+        for (let i = bIdx + 1; i < rawCells.length; i++) {
+          const [op, cb] = rawCells[i];
+          if (op) { const sv = decodeUtf8(cb); vals.push(sv); toks.push({ value: sv, isOpaque: true, rawBytes: cb }); }
+          else if (cb.length >= 2 && cb[0] === 0x24 && cb[1] === 0x21) { const sv = decodeUtf8(cb); vals.push(sv); toks.push({ value: sv, isOpaque: false }); }
+          else { const sv = unescape_cell(cb, strict); vals.push(sv); toks.push({ value: sv, isOpaque: false }); }
+        }
       }
       st.directives.push({ root, context: ctx, values: vals, rawValues: toks, usedRs: rowRs });
       if (root === "$shit") {
@@ -584,28 +632,110 @@ function repairCells(seg: string): string {
   return out;
 }
 
-export function sanitizeBoundary(rawText: string): string {
-  let cleaned = rawText.split(/\r?\n/).filter((l) => !l.trimStart().startsWith("```")).join("").replace(/[\r\n]/g, "");
-  const st = cleaned.indexOf("$shit#");
-  if (st >= 0) {
-    const s = cleaned.slice(st); let i = 0, atB = true;
-    while (i < s.length) {
-      const ch = s[i];
-      if (atB && ch === "@") {
-        let j = i + 1; while (j < s.length && s[j] >= "0" && s[j] <= "9") j++;
-        if (j > i + 1 && j < s.length && s[j] === "!") { i = findOpaqueEnd(s, j, Number.parseInt(s.slice(i + 1, j), 10)); atB = false; continue; }
+export function extractSheet(raw: string | Uint8Array): string {
+  const text = typeof raw === "string" ? raw : decodeUtf8(raw);
+  if (!text) return "";
+  const stripped = text.split(/\r?\n/).filter((l) => !l.trimStart().startsWith("```")).join("");
+  const buf = stripInertNewlines(stripped);
+  const n = buf.length;
+  if (n < 3) return "";
+
+  let startPos = -1, isSlug = false, i = 0;
+  while (i < n) {
+    if (buf[i] === 0x24) {
+      if (i + 2 < n && buf[i + 1] === 0x23 && buf[i + 2] === 0x21) { startPos = i; isSlug = true; break; }
+      if (i + 5 < n && buf[i + 1] === 0x73 && buf[i + 2] === 0x68 && buf[i + 3] === 0x69 && buf[i + 4] === 0x74 && buf[i + 5] === 0x23) {
+        startPos = i; isSlug = false; break;
       }
-      if (ch === ROW_SEP || ch === ROW_SEP_RS) { if (s[i + 1] === BANG) { cleaned = s.slice(0, i + 2); break; } atB = true; }
-      else if (ch === "#") atB = true; else atB = false;
-      i++;
+      if (i + 1 < n && buf[i + 1] === 0x21) {
+        let j = i + 2;
+        while (j < n) {
+          if (buf[j] === 0x23 && j + 1 < n && buf[j + 1] === 0x21) { j += 2; break; }
+          const sp = sepAt(buf, j, n);
+          if (sp > 0) { j += sp; break; }
+          if (buf[j] === 0x20 || buf[j] === 0x09) break;
+          j++;
+        }
+        i = j; continue;
+      }
     }
-    if (i >= s.length) cleaned = s;
+    i++;
+  }
+  if (startPos < 0) return "";
+
+  let bookend = false, bodyStart = startPos;
+  if (isSlug) {
+    const bsep = sepAt(buf, startPos + 3, n);
+    if (bsep > 0) {
+      bookend = true; bodyStart = startPos + 3 + bsep;
+    } else {
+      let p = startPos + 3, hashIdx = -1, bangIdx = -1, verbOk = true;
+      while (p < n) {
+        if (sepAt(buf, p, n) > 0) break;
+        if (buf[p] === 0x23 && hashIdx < 0) {
+          hashIdx = p; let dp = p + 1;
+          while (dp < n && buf[dp] >= 0x30 && buf[dp] <= 0x39) dp++;
+          if (dp > p + 1 && dp < n && buf[dp] === 0x21) bangIdx = dp;
+          break;
+        }
+        if (buf[p] <= 0x20 || buf[p] === 0x21 || buf[p] === 0x24 || buf[p] === 0x7f) { verbOk = false; break; }
+        p++;
+      }
+      if (verbOk && hashIdx > startPos + 3 && bangIdx > hashIdx + 1) {
+        const vStr = decodeUtf8(buf.subarray(startPos + 3, hashIdx));
+        let ls = ""; for (let k = hashIdx + 1; k < bangIdx; k++) ls += String.fromCharCode(buf[k]);
+        const blen = Number.parseInt(ls, 10), bpos = bangIdx + 1;
+        if (bpos + blen <= n) return "$#!" + vStr + ROW_SEP + decodeUtf8(buf.subarray(bpos, bpos + blen));
+      }
+    }
+  }
+
+  let pos = bodyStart, atCellStart = true, lastSepEnd = 0;
+  while (pos < n) {
+    if (atCellStart && buf[pos] === 0x40) {
+      let dp = pos + 1;
+      while (dp < n && buf[dp] >= 0x30 && buf[dp] <= 0x39) dp++;
+      if (dp > pos + 1 && dp < n && buf[dp] === 0x21) {
+        let ls = ""; for (let k = pos + 1; k < dp; k++) ls += String.fromCharCode(buf[k]);
+        const pend = dp + 1 + Number.parseInt(ls, 10);
+        if (pend <= n) { pos = pend; atCellStart = false; continue; }
+      }
+    }
+    if (atCellStart && pos + 1 < n && buf[pos] === 0x24 && buf[pos + 1] === 0x21) {
+      pos += 2;
+      while (pos < n) {
+        if (buf[pos] === 0x23 && pos + 1 < n && buf[pos + 1] === 0x21) { pos += 2; atCellStart = false; break; }
+        if (sepAt(buf, pos, n) > 0) break;
+        pos++;
+      }
+      continue;
+    }
+    if (bookend && atCellStart && pos + 2 < n && buf[pos] === 0x24 && buf[pos + 1] === 0x23 && buf[pos + 2] === 0x21) {
+      if (sepAt(buf, pos + 3, n) > 0) return decodeUtf8(buf.subarray(bodyStart, pos));
+    }
+    if (buf[pos] === 0x23) { atCellStart = true; pos++; continue; }
+    const sp = sepAt(buf, pos, n);
+    if (sp > 0) {
+      lastSepEnd = pos + sp;
+      if (!bookend && pos + sp < n && buf[pos + sp] === 0x21) return decodeUtf8(buf.subarray(startPos, pos + sp + 1));
+      pos += sp; atCellStart = true; continue;
+    }
+    atCellStart = false; pos++;
+  }
+  if (bookend) return decodeUtf8(buf.subarray(bodyStart, lastSepEnd > bodyStart ? lastSepEnd : n));
+  return decodeUtf8(buf.subarray(startPos, lastSepEnd > startPos ? lastSepEnd : n));
+}
+
+export function sanitizeBoundary(rawText: string): string {
+  let cleaned = extractSheet(rawText);
+  if (!cleaned) {
+    cleaned = rawText.split(/\r?\n/).filter((l) => !l.trimStart().startsWith("```")).join("").replace(/[\r\n]/g, "");
   }
   const hc = cleaned.endsWith(ROW_SEP + BANG) || cleaned.endsWith(ROW_SEP_RS + BANG);
   const core = hc ? cleaned.slice(0, -1) : cleaned;
-  const m = /\$shit#wire#bytes#![0-9]+(?:\u00a4|\x1e)/.exec(core);
+  const m = /\$(shit#wire#bytes#!|#!wire#bytes#)([0-9]+)(\u00a4|\x1e)/.exec(core);
   const reb = m
-    ? `${repairCells(core.slice(0, m.index))}$shit#wire#bytes#!${utf8ByteLength(repairCells(core.slice(m.index + m[0].length)))}${core[m.index + m[0].length - 1]}${repairCells(core.slice(m.index + m[0].length))}`
+    ? `${repairCells(core.slice(0, m.index))}${m[1].startsWith("#!") ? "$#!wire#bytes#" : "$shit#wire#bytes#!"}${utf8ByteLength(repairCells(core.slice(m.index + m[0].length)))}${m[3]}${repairCells(core.slice(m.index + m[0].length))}`
     : repairCells(core);
   return hc ? reb + BANG : reb;
 }

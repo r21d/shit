@@ -385,34 +385,81 @@ local function parse_region(buf, start_pos, end_pos, st, strict, max_bytes, max_
       end
 
       local is_dir = false
-      if leading == 0 and #raw_cells >= 2 and not raw_cells[1].is_opaque and byte(raw_cells[1].raw, 1) == 0x24 then
+      if leading == 0 and #raw_cells >= 2 and not raw_cells[1].is_opaque and byte(raw_cells[1].raw, 1) == 0x24 and sub(raw_cells[1].raw, 1, 2) ~= "$!" then
         for i = 2, #raw_cells do
           if not raw_cells[i].is_opaque and byte(raw_cells[i].raw, 1) == 0x21 then is_dir = true; break end
         end
       end
 
       if is_dir then
-        local rname = sub(raw_cells[1].raw, 2)
-        if strict and not valid_ident(rname) then error("ShitDecodeError: invalid directive root") end
-        local root = "$" .. rname
-        local ctx, b_idx = {}, nil
-        for i = 2, #raw_cells do
-          local rc = raw_cells[i]
-          if not rc.is_opaque and byte(rc.raw, 1) == 0x21 then b_idx = i; break end
-          if rc.is_opaque then error("ShitDecodeError: opaque cell in directive context") end
-          if strict and not valid_ident(rc.raw) then error("ShitDecodeError: invalid directive ident") end
-          ctx[#ctx + 1] = rc.raw
-        end
-        local vals, toks = {}, {}
-        local v0 = M.unescape_cell(sub(raw_cells[b_idx].raw, 2), strict)
-        vals[1] = v0; toks[1] = { value = v0, is_opaque = false }
-        for i = b_idx + 1, #raw_cells do
-          local rc = raw_cells[i]
-          if rc.is_opaque then
-            vals[#vals + 1] = rc.raw; toks[#toks + 1] = { value = rc.raw, is_opaque = true }
+        local root, ctx, vals, toks = "", {}, {}, {}
+        local is_slug = (#raw_cells[1].raw == 1 and not raw_cells[2].is_opaque and byte(raw_cells[2].raw, 1) == 0x21)
+        if is_slug then
+          local verb = sub(raw_cells[2].raw, 2)
+          local v_start = 3
+          if verb == "" then
+            root = "$#!"
           else
-            local sv = M.unescape_cell(rc.raw, strict)
-            vals[#vals + 1] = sv; toks[#toks + 1] = { value = sv, is_opaque = false }
+            if strict and not valid_ident(verb) then error("ShitDecodeError: invalid directive ident") end
+            if verb == "sym" then
+              root = "$sym"
+              if #raw_cells >= 4 then
+                if raw_cells[3].is_opaque then error("ShitDecodeError: opaque cell in directive context") end
+                if strict and not valid_ident(raw_cells[3].raw) then error("ShitDecodeError: invalid directive ident") end
+                ctx[1] = raw_cells[3].raw; v_start = 4
+              end
+            elseif verb == "tab" or verb == "json" or verb == "xml" or verb == "kv" or verb == "storm" or verb == "raw" then
+              root = "$shit"; ctx = { "codec", verb }
+            elseif verb == "ver" or verb == "boot" or verb == "name" or verb == "req" then
+              root = "$shit"; ctx = { verb }
+            elseif verb == "codec" or verb == "wire" or verb == "chk" or verb == "delim" or verb == "rule" or verb == "ai" then
+              root = "$shit"; ctx = { verb }
+              if #raw_cells >= 4 then
+                if raw_cells[3].is_opaque then error("ShitDecodeError: opaque cell in directive context") end
+                if strict and not valid_ident(raw_cells[3].raw) then error("ShitDecodeError: invalid directive ident") end
+                ctx[2] = raw_cells[3].raw; v_start = 4
+              end
+            else
+              root = "$#!"; ctx = { verb }
+            end
+          end
+          if v_start > #raw_cells then
+            vals[1] = ""; toks[1] = { value = "", is_opaque = false }
+          else
+            for i = v_start, #raw_cells do
+              local rc = raw_cells[i]
+              if rc.is_opaque then
+                vals[#vals + 1] = rc.raw; toks[#toks + 1] = { value = rc.raw, is_opaque = true }
+              elseif sub(rc.raw, 1, 2) == "$!" then
+                vals[#vals + 1] = rc.raw; toks[#toks + 1] = { value = rc.raw, is_opaque = false }
+              else
+                local sv = M.unescape_cell(rc.raw, strict)
+                vals[#vals + 1] = sv; toks[#toks + 1] = { value = sv, is_opaque = false }
+              end
+            end
+          end
+        else
+          local rname = sub(raw_cells[1].raw, 2)
+          if strict and not valid_ident(rname) then error("ShitDecodeError: invalid directive root") end
+          root = "$" .. rname
+          local b_idx = nil
+          for i = 2, #raw_cells do
+            local rc = raw_cells[i]
+            if not rc.is_opaque and byte(rc.raw, 1) == 0x21 then b_idx = i; break end
+            if rc.is_opaque then error("ShitDecodeError: opaque cell in directive context") end
+            if strict and not valid_ident(rc.raw) then error("ShitDecodeError: invalid directive ident") end
+            ctx[#ctx + 1] = rc.raw
+          end
+          local v0 = M.unescape_cell(sub(raw_cells[b_idx].raw, 2), strict)
+          vals[1] = v0; toks[1] = { value = v0, is_opaque = false }
+          for i = b_idx + 1, #raw_cells do
+            local rc = raw_cells[i]
+            if rc.is_opaque then
+              vals[#vals + 1] = rc.raw; toks[#toks + 1] = { value = rc.raw, is_opaque = true }
+            else
+              local sv = M.unescape_cell(rc.raw, strict)
+              vals[#vals + 1] = sv; toks[#toks + 1] = { value = sv, is_opaque = false }
+            end
           end
         end
         st.directives[#st.directives + 1] = { root = root, context = ctx, values = vals, raw_values = toks, used_rs = row_rs }
@@ -926,28 +973,173 @@ end
 local loadfn = loadstring or load
 local ROWD = "\194\164"
 
--- call#<id>#lua.exec#<code_cell>  ->  ok#<id>#<val>  |  err#<id>#<code>#<msg>
-function M.run_wire(wire)
-  local _, roots = M.parse_tree(wire, { strict = false })
-  local out = {}
-  for _, tn in ipairs(roots) do
-    local c = tn.cells
-    local verb, id = c[1] and c[1].value, c[2] and c[2].value or ""
-    if verb ~= "call" or not c[3] or c[3].value ~= "lua.exec" then
-      out[#out + 1] = "err#" .. M.escape_cell(id) .. "#verb#" .. M.escape_cell("expected call#<id>#lua.exec#<code>") .. ROWD
-    else
-      local code = c[4] and c[4].value or ""
-      local fn, cerr = loadfn(code)
-      if not fn then
-        out[#out + 1] = "err#" .. M.escape_cell(id) .. "#compile#" .. M.escape_cell(tostring(cerr)) .. ROWD
+local function strip_fence_lines(raw)
+  local parts = {}
+  for ln in (raw .. "\n"):gmatch("([^\r\n]*)\r?\n") do
+    if not ln:match("^%s*```") then parts[#parts + 1] = ln end
+  end
+  return concat(parts)
+end
+
+function M.extract_sheet(raw)
+  if not raw or raw == "" then return "" end
+  local buf = M.strip_inert_newlines(strip_fence_lines(raw))
+  local n = #buf
+  if n < 3 then return "" end
+
+  local start_pos, is_slug = 0, false
+  local i = 1
+  while i <= n do
+    if byte(buf, i) == 0x24 then
+      if i + 2 <= n and byte(buf, i + 1) == 0x23 and byte(buf, i + 2) == 0x21 then
+        start_pos = i; is_slug = true; break
+      end
+      if i + 5 <= n and sub(buf, i, i + 5) == "$shit#" then
+        start_pos = i; is_slug = false; break
+      end
+      if i + 1 <= n and byte(buf, i + 1) == 0x21 then
+        local j = i + 2
+        while j <= n do
+          if byte(buf, j) == 0x23 and j + 1 <= n and byte(buf, j + 1) == 0x21 then j = j + 2; break end
+          local sp = sep_len_at(buf, j, n)
+          if sp > 0 then j = j + sp; break end
+          if byte(buf, j) == 0x20 or byte(buf, j) == 0x09 then break end
+          j = j + 1
+        end
+        i = j
       else
-        local ok, res = pcall(fn)
-        if ok then
-          out[#out + 1] = "ok#" .. M.escape_cell(id) .. "#" .. M.escape_cell(res == nil and "" or tostring(res)) .. ROWD
-        else
-          out[#out + 1] = "err#" .. M.escape_cell(id) .. "#runtime#" .. M.escape_cell(tostring(res)) .. ROWD
+        i = i + 1
+      end
+    else
+      i = i + 1
+    end
+  end
+  if start_pos == 0 then return "" end
+
+  local bookend = false
+  local body_start = start_pos
+  if is_slug then
+    local bsep = sep_len_at(buf, start_pos + 3, n)
+    if bsep > 0 then
+      bookend = true
+      body_start = start_pos + 3 + bsep
+    else
+      local p, hash_idx, bang_idx, verb_ok = start_pos + 3, 0, 0, true
+      while p <= n do
+        if sep_len_at(buf, p, n) > 0 then break end
+        local b = byte(buf, p)
+        if b == 0x23 and hash_idx == 0 then
+          hash_idx = p
+          local dp = p + 1
+          while dp <= n and byte(buf, dp) >= 0x30 and byte(buf, dp) <= 0x39 do dp = dp + 1 end
+          if dp > p + 1 and dp <= n and byte(buf, dp) == 0x21 then bang_idx = dp end
+          break
+        end
+        if b <= 0x20 or b == 0x21 or b == 0x24 or b == 0x7F then verb_ok = false; break end
+        p = p + 1
+      end
+      if verb_ok and hash_idx > start_pos + 3 and bang_idx > hash_idx + 1 then
+        local v_str = sub(buf, start_pos + 3, hash_idx - 1)
+        local blen = tonumber(sub(buf, hash_idx + 1, bang_idx - 1))
+        local bpos = bang_idx + 1
+        if bpos + blen - 1 <= n then
+          return "$#!" .. v_str .. M.ROW_SEP .. sub(buf, bpos, bpos + blen - 1)
         end
       end
+    end
+  end
+
+  local pos, at_cell_start, last_sep_end = body_start, true, 0
+  while pos <= n do
+    if at_cell_start and byte(buf, pos) == 0x40 then
+      local dp = pos + 1
+      while dp <= n and byte(buf, dp) >= 0x30 and byte(buf, dp) <= 0x39 do dp = dp + 1 end
+      if dp > pos + 1 and dp <= n and byte(buf, dp) == 0x21 then
+        local ol = tonumber(sub(buf, pos + 1, dp - 1))
+        local pend = dp + 1 + ol
+        if pend - 1 <= n then pos = pend; at_cell_start = false; goto next_pos end
+      end
+    end
+    if at_cell_start and pos + 1 <= n and byte(buf, pos) == 0x24 and byte(buf, pos + 1) == 0x21 then
+      pos = pos + 2
+      while pos <= n do
+        if byte(buf, pos) == 0x23 and pos + 1 <= n and byte(buf, pos + 1) == 0x21 then
+          pos = pos + 2; at_cell_start = false; break
+        end
+        if sep_len_at(buf, pos, n) > 0 then break end
+        pos = pos + 1
+      end
+      goto next_pos
+    end
+    if bookend and at_cell_start and pos + 2 <= n and sub(buf, pos, pos + 2) == "$#!" then
+      if sep_len_at(buf, pos + 3, n) > 0 then
+        return sub(buf, body_start, pos - 1)
+      end
+    end
+    if byte(buf, pos) == 0x23 then
+      at_cell_start = true; pos = pos + 1
+    else
+      local sp = sep_len_at(buf, pos, n)
+      if sp > 0 then
+        last_sep_end = pos + sp - 1
+        if not bookend and pos + sp <= n and byte(buf, pos + sp) == 0x21 then
+          return sub(buf, start_pos, pos + sp)
+        end
+        pos = pos + sp; at_cell_start = true
+      else
+        at_cell_start = false; pos = pos + 1
+      end
+    end
+    ::next_pos::
+  end
+  if bookend then
+    local end_idx = last_sep_end >= body_start and last_sep_end or n
+    return sub(buf, body_start, end_idx)
+  end
+  local end_idx = last_sep_end >= start_pos and last_sep_end or n
+  return sub(buf, start_pos, end_idx)
+end
+
+-- Expose codec inside evaluated Lua chunks for PowerShell <-> Lua interop.
+_G.shit = M
+
+-- call#<id>#lua.exec#<code_cell>  |  <id>#lua#<code_cell>  ->  ok#<id>#<val>  |  err#<id>#<code>#<msg>
+function M.run_wire(wire)
+  local clean = wire
+  if type(wire) == "string" and (find(wire, "$#!", 1, true) or find(wire, "$shit#", 1, true)) then
+    local ex = M.extract_sheet(wire)
+    if ex ~= "" then clean = ex end
+  end
+  local res, roots = M.parse_tree(clean, { strict = false })
+  local has_lua_hdr = false
+  for _, d in ipairs(res.directives) do
+    if d.root == "$#!" and d.context[1] == "lua" then has_lua_hdr = true; break end
+  end
+  local out = {}
+  local function eval_chunk(id, code)
+    local fn, cerr = loadfn(code)
+    if not fn then
+      return "err#" .. M.escape_cell(id) .. "#compile#" .. M.escape_cell(tostring(cerr)) .. ROWD
+    end
+    local ok, val = pcall(fn)
+    if ok then
+      return "ok#" .. M.escape_cell(id) .. "#" .. M.escape_cell(val == nil and "" or tostring(val)) .. ROWD
+    end
+    return "err#" .. M.escape_cell(id) .. "#runtime#" .. M.escape_cell(tostring(val)) .. ROWD
+  end
+  for idx, tn in ipairs(roots) do
+    local c = tn.cells
+    local c1 = c[1] and c[1].value or ""
+    local c2 = c[2] and c[2].value or ""
+    local c3 = c[3] and c[3].value or ""
+    if c1 == "call" and c3 == "lua.exec" then
+      out[#out + 1] = eval_chunk(c2, c[4] and c[4].value or "")
+    elseif c1 ~= "call" and (c2 == "lua" or sub(c2, 1, 4) == "lua:") then
+      out[#out + 1] = eval_chunk(c1, c3)
+    elseif has_lua_hdr and #c == 1 then
+      out[#out + 1] = eval_chunk(tostring(idx), c1)
+    else
+      out[#out + 1] = "err#" .. M.escape_cell(c2) .. "#verb#" .. M.escape_cell("expected call#<id>#lua.exec#<code>") .. ROWD
     end
   end
   return table.concat(out)

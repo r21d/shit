@@ -937,10 +937,97 @@
     return 0;
   }
 
+  function extractSheet(raw) {
+    if (!raw) return "";
+    const stripped = raw.split(/\r?\n/).filter(l => !l.trimStart().startsWith("```")).join("").replace(/[\r\n]/g, "");
+    const buf = enc.encode(stripped);
+    const n = buf.length;
+    if (n < 3) return "";
+    let startPos = -1, isSlug = false, i = 0;
+    while (i < n) {
+      if (buf[i] === 0x24) {
+        if (i + 2 < n && buf[i + 1] === 0x23 && buf[i + 2] === 0x21) { startPos = i; isSlug = true; break; }
+        if (i + 5 < n && dec.decode(buf.subarray(i, i + 6)) === "$shit#") { startPos = i; isSlug = false; break; }
+        if (i + 1 < n && buf[i + 1] === 0x21) {
+          let j = i + 2;
+          while (j < n) {
+            if (buf[j] === 0x23 && j + 1 < n && buf[j + 1] === 0x21) { j += 2; break; }
+            const sp = sepLen(buf, j);
+            if (sp > 0) { j += sp; break; }
+            if (buf[j] === 0x20 || buf[j] === 0x09) break;
+            j++;
+          }
+          i = j; continue;
+        }
+      }
+      i++;
+    }
+    if (startPos < 0) return "";
+    let bookend = false, bodyStart = startPos;
+    if (isSlug) {
+      const bsep = sepLen(buf, startPos + 3);
+      if (bsep > 0) {
+        bookend = true; bodyStart = startPos + 3 + bsep;
+      } else {
+        let p = startPos + 3, hashIdx = -1, bangIdx = -1, verbOk = true;
+        while (p < n) {
+          if (sepLen(buf, p) > 0) break;
+          if (buf[p] === 0x23 && hashIdx < 0) {
+            hashIdx = p; let dp = p + 1;
+            while (dp < n && buf[dp] >= 0x30 && buf[dp] <= 0x39) dp++;
+            if (dp > p + 1 && dp < n && buf[dp] === 0x21) bangIdx = dp;
+            break;
+          }
+          if (buf[p] <= 0x20 || buf[p] === 0x21 || buf[p] === 0x24 || buf[p] === 0x7F) { verbOk = false; break; }
+          p++;
+        }
+        if (verbOk && hashIdx > startPos + 3 && bangIdx > hashIdx + 1) {
+          const vStr = dec.decode(buf.subarray(startPos + 3, hashIdx));
+          const blen = parseInt(dec.decode(buf.subarray(hashIdx + 1, bangIdx)), 10);
+          const bpos = bangIdx + 1;
+          if (bpos + blen <= n) return "$#!" + vStr + SEP + dec.decode(buf.subarray(bpos, bpos + blen));
+        }
+      }
+    }
+    let pos = bodyStart, atCellStart = true, lastSepEnd = 0;
+    while (pos < n) {
+      if (atCellStart && buf[pos] === 0x40) {
+        let dp = pos + 1;
+        while (dp < n && buf[dp] >= 0x30 && buf[dp] <= 0x39) dp++;
+        if (dp > pos + 1 && dp < n && buf[dp] === 0x21) {
+          const pend = dp + 1 + parseInt(dec.decode(buf.subarray(pos + 1, dp)), 10);
+          if (pend <= n) { pos = pend; atCellStart = false; continue; }
+        }
+      }
+      if (atCellStart && pos + 1 < n && buf[pos] === 0x24 && buf[pos + 1] === 0x21) {
+        pos += 2;
+        while (pos < n) {
+          if (buf[pos] === 0x23 && pos + 1 < n && buf[pos + 1] === 0x21) { pos += 2; atCellStart = false; break; }
+          if (sepLen(buf, pos) > 0) break;
+          pos++;
+        }
+        continue;
+      }
+      if (bookend && atCellStart && pos + 2 < n && buf[pos] === 0x24 && buf[pos + 1] === 0x23 && buf[pos + 2] === 0x21) {
+        if (sepLen(buf, pos + 3) > 0) return dec.decode(buf.subarray(bodyStart, pos));
+      }
+      if (buf[pos] === 0x23) { atCellStart = true; pos++; continue; }
+      const sp = sepLen(buf, pos);
+      if (sp > 0) {
+        lastSepEnd = pos + sp;
+        if (!bookend && pos + sp < n && buf[pos + sp] === 0x21) return dec.decode(buf.subarray(startPos, pos + sp + 1));
+        pos += sp; atCellStart = true; continue;
+      }
+      atCellStart = false; pos++;
+    }
+    if (bookend) return dec.decode(buf.subarray(bodyStart, lastSepEnd > bodyStart ? lastSepEnd : n));
+    return dec.decode(buf.subarray(startPos, lastSepEnd > startPos ? lastSepEnd : n));
+  }
+
   function parseStream(inputStr, strict = false) {
     const buf = enc.encode(inputStr);
     const rows = [];
-    let pos = 0, usedRs = false, maxDepth = 0;
+    let pos = 0, usedRs = false, maxDepth = 0, closedInline = false;
     const end = buf.length;
 
     while (pos < end) {
@@ -951,6 +1038,7 @@
         if (es === 1) usedRs = true;
         rows.push({ depth: 0, cells: [] });
         pos += es;
+        if (pos < end && buf[pos] === 0x21) { closedInline = true; pos++; break; }
         continue;
       }
       let depth = 0;
@@ -965,6 +1053,7 @@
         cells.push({ value: "", opaque: false, addr: false });
         pos += s0;
         rowDone = true;
+        if (pos < end && buf[pos] === 0x21) { closedInline = true; pos++; }
       }
 
       while (!rowDone) {
@@ -991,10 +1080,15 @@
                 cells.push({ value: "", opaque: false, addr: false });
                 if (st === 1) usedRs = true;
                 pos += st; rowDone = true;
+                if (pos < end && buf[pos] === 0x21) { closedInline = true; pos++; }
               }
             } else {
               const sa = sepLen(buf, pos);
-              if (sa > 0) { if (sa === 1) usedRs = true; pos += sa; rowDone = true; }
+              if (sa > 0) {
+                if (sa === 1) usedRs = true;
+                pos += sa; rowDone = true;
+                if (pos < end && buf[pos] === 0x21) { closedInline = true; pos++; }
+              }
               else if (strict) throw new Error("ShitFramingError: expected # or sep after @<BYTES>!");
             }
           }
@@ -1009,7 +1103,11 @@
               cells.push({ value: dec.decode(buf.subarray(aStart, pos)), opaque: false, addr: true });
               handled = true;
               const sa = sepLen(buf, pos);
-              if (sa > 0) { if (sa === 1) usedRs = true; pos += sa; rowDone = true; }
+              if (sa > 0) {
+                if (sa === 1) usedRs = true;
+                pos += sa; rowDone = true;
+                if (pos < end && buf[pos] === 0x21) { closedInline = true; pos++; }
+              }
               break;
             }
             const se = sepLen(buf, pos);
@@ -1018,6 +1116,7 @@
               handled = true;
               if (se === 1) usedRs = true;
               pos += se; rowDone = true;
+              if (pos < end && buf[pos] === 0x21) { closedInline = true; pos++; }
               break;
             }
             pos++;
@@ -1039,8 +1138,9 @@
             }
             if (buf[pos] === 0x23) {
               const rawCell = buf.subarray(cStart, pos);
-              const val = (isDirectiveRow || (depth === 0 && cells.length > 0 && cells[0].value.startsWith("$") && rawCell[0] === 0x21))
-                ? dec.decode(rawCell)
+              const isBangVal = (depth === 0 && cells.length > 0 && cells[0].value.startsWith("$") && rawCell[0] === 0x21);
+              const val = isDirectiveRow ? dec.decode(rawCell)
+                : isBangVal ? "!" + unescapeBytes(rawCell.subarray(1), strict)
                 : unescapeBytes(rawCell, strict);
               cells.push({ value: val, opaque: false, addr: false });
               pos++;
@@ -1049,6 +1149,7 @@
                 cells.push({ value: "", opaque: false, addr: false });
                 if (st === 1) usedRs = true;
                 pos += st; rowDone = true;
+                if (pos < end && buf[pos] === 0x21) { closedInline = true; pos++; }
               }
               break;
             }
@@ -1061,15 +1162,18 @@
                 : unescapeBytes(rawCell, strict);
               cells.push({ value: val, opaque: false, addr: false });
               if (sh === 1) usedRs = true;
-              pos += sh; rowDone = true; break;
+              pos += sh; rowDone = true;
+              if (pos < end && buf[pos] === 0x21) { closedInline = true; pos++; }
+              break;
             }
             pos++;
           }
         }
       }
       rows.push({ depth, cells });
+      if (closedInline) break;
     }
-    return { rows, usedRs, maxDepth };
+    return { rows, usedRs, maxDepth, closedInline };
   }
 
   function makeRow(cells, depth = 0, useRs = false) {
@@ -1170,6 +1274,10 @@
         syms.set(r.cells[1].value, r.cells[2].value.replace(/^!/, ""));
         continue;
       }
+      if (r.depth === 0 && r.cells[0].value === "$" && r.cells[1]?.value === "!sym" && r.cells.length >= 4) {
+        syms.set(r.cells[2].value, r.cells[3].value.replace(/^!/, ""));
+        continue;
+      }
       if (r.depth === 0 && r.cells[0].value.startsWith("$")) continue;
       while (stack.length && stack[stack.length - 1].depth >= r.depth) stack.pop();
       if (r.cells[0].value === "T") {
@@ -1261,7 +1369,7 @@
     csv: `verb,win_target,linux_target,flags\nls,Get-ChildItem,ls,-la\nluajit,luajit.exe,luajit,\nnet,Get-NetTCPConnection,ss,-tulnp\nmesh,shit.ps1,shit.sh,swarm 4`,
     paths: `/etc/nginx/nginx.conf\n/etc/nginx/\nC:\\app\\config.json\nC:\\app\\logs\\`,
     opaque: `{"nested":"raw # $ ! ¤ · bytes","query":"SELECT id,host FROM swarm WHERE port=24100;"}`,
-    reverse: `call#42#$!tools#sync#!$!#etc#nginx##!@18!$shit#ver#!6.9¤ok¤¤`
+    reverse: `$#!eat#6.9¤call#42#$!tools#sync#!$!#etc#nginx##!@16!$shit#ver#!6.9¤¤2#lua#return·40+2¤!`
   };
 
   let mode = "json";
@@ -1287,10 +1395,11 @@
     const sep = useRs ? "\x1E" : SEP;
     const visSep = useRs ? "<RS>" : SEP;
     const disp = wrapRows
-      ? wire.split(sep).filter((x, i, a) => i < a.length - 1 || x.length > 0).map(r => r + visSep).join("\n")
+      ? wire.split(sep).filter((x, i, a) => i < a.length - 1 || x.length > 0).map((r, i, a) => (i === a.length - 1 && r === "!") ? "!" : r + visSep).join("\n")
       : wire.split(sep).join(visSep);
     return escHtml(disp)
-      .replace(/(\$![^#\n]+(?:#[^#\n]*)*#!)/g, '<span class="tok-addr">$1</span>')
+      .replace(/(\$#!(?:[A-Za-z0-9_.\-/]+(?:#[A-Za-z0-9_.\-/]+)*)?)/g, '<span class="tok-dir">$1</span>')
+      .replace(/(\$![^\u00A4\n]*?##?!)/g, '<span class="tok-addr">$1</span>')
       .replace(/(\$[a-z]+(?:#[a-z0-9_.-]+)*#!)/g, '<span class="tok-dir">$1</span>')
       .replace(/(@\d+!)/g, '<span class="tok-op">$1</span>')
       .replace(/(\u00A4|&lt;RS&gt;)/g, '<span class="tok-sep">$1</span>')
@@ -1360,7 +1469,8 @@
         currentParsed = parseStream(wire, strictMode);
         preview = `Opaque cell parsed verbatim: ${rawBytes} UTF-8 bytes jumped with zero escaping.\nPayload recovered === input: ${currentParsed.rows[0]?.cells[1]?.value === src}`;
       } else {
-        wire = src;
+        const extracted = extractSheet(src);
+        wire = extracted || src;
         currentParsed = parseStream(wire, strictMode);
         preview = currentParsed.rows.map((r, i) => {
           const cs = r.cells.map(c => {

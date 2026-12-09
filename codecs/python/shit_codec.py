@@ -343,26 +343,70 @@ def _parse_region(buf: bytes, start: int, end: int, state: Dict[str, Any], stric
 
         is_dir = leading == 0 and len(raw_cells) >= 2 and not raw_cells[0][0] and raw_cells[0][1].startswith(b"$") and not raw_cells[0][1].startswith(b"$!") and any((not op) and cb.startswith(b"!") for op, cb in raw_cells[1:])
         if is_dir:
-            root_s = raw_cells[0][1][1:].decode("utf-8")
-            if strict and not _IDENT_RE.match(root_s): raise ShitDecodeError(f"invalid directive root: {root_s}")
-            root = "$" + root_s
             ctx: List[str] = []
-            b_idx = -1
-            for i in range(1, len(raw_cells)):
-                op, cb = raw_cells[i]
-                if not op and cb.startswith(b"!"): b_idx = i; break
-                if op: raise ShitDecodeError("opaque cell in directive context")
-                cs = cb.decode("utf-8")
-                if strict and not _IDENT_RE.match(cs): raise ShitDecodeError(f"invalid directive ident: {cs}")
-                ctx.append(cs)
-            vals: List[str] = []; toks: List[CellToken] = []
-            v0 = unescape_cell(raw_cells[b_idx][1][1:], strict)
-            vals.append(v0); toks.append(CellToken(v0))
-            for op, cb in raw_cells[b_idx + 1 :]:
-                if op:
-                    sv = cb.decode("utf-8"); vals.append(sv); toks.append(CellToken(sv, True, cb))
+            vals: List[str] = []
+            toks: List[CellToken] = []
+            is_slug = len(raw_cells[0][1]) == 1 and not raw_cells[1][0] and raw_cells[1][1].startswith(b"!")
+            if is_slug:
+                verb_b = raw_cells[1][1][1:]
+                v_start = 2
+                if not verb_b:
+                    root = "$#!"
                 else:
-                    sv = unescape_cell(cb, strict); vals.append(sv); toks.append(CellToken(sv))
+                    verb = verb_b.decode("utf-8")
+                    if strict and not _IDENT_RE.match(verb):
+                        raise ShitDecodeError(f"invalid directive ident: {verb}")
+                    if verb == "sym":
+                        root = "$sym"
+                        if len(raw_cells) >= 4:
+                            if raw_cells[2][0]: raise ShitDecodeError("opaque cell in directive context")
+                            cs = raw_cells[2][1].decode("utf-8")
+                            if strict and not _IDENT_RE.match(cs): raise ShitDecodeError(f"invalid directive ident: {cs}")
+                            ctx.append(cs); v_start = 3
+                    elif verb in ("tab", "json", "xml", "kv", "storm", "raw"):
+                        root = "$shit"; ctx.extend(["codec", verb])
+                    elif verb in ("ver", "boot", "name", "req"):
+                        root = "$shit"; ctx.append(verb)
+                    elif verb in ("codec", "wire", "chk", "delim", "rule", "ai"):
+                        root = "$shit"; ctx.append(verb)
+                        if len(raw_cells) >= 4:
+                            if raw_cells[2][0]: raise ShitDecodeError("opaque cell in directive context")
+                            cs = raw_cells[2][1].decode("utf-8")
+                            if strict and not _IDENT_RE.match(cs): raise ShitDecodeError(f"invalid directive ident: {cs}")
+                            ctx.append(cs); v_start = 3
+                    else:
+                        root = "$#!"; ctx.append(verb)
+                if v_start >= len(raw_cells):
+                    vals.append(""); toks.append(CellToken(""))
+                else:
+                    for op, cb in raw_cells[v_start:]:
+                        if op:
+                            sv = cb.decode("utf-8"); vals.append(sv); toks.append(CellToken(sv, True, cb))
+                        elif cb.startswith(b"$!"):
+                            sv = cb.decode("utf-8"); vals.append(sv); toks.append(CellToken(sv))
+                        else:
+                            sv = unescape_cell(cb, strict); vals.append(sv); toks.append(CellToken(sv))
+            else:
+                root_s = raw_cells[0][1][1:].decode("utf-8")
+                if strict and not _IDENT_RE.match(root_s): raise ShitDecodeError(f"invalid directive root: {root_s}")
+                root = "$" + root_s
+                b_idx = -1
+                for i in range(1, len(raw_cells)):
+                    op, cb = raw_cells[i]
+                    if not op and cb.startswith(b"!"): b_idx = i; break
+                    if op: raise ShitDecodeError("opaque cell in directive context")
+                    cs = cb.decode("utf-8")
+                    if strict and not _IDENT_RE.match(cs): raise ShitDecodeError(f"invalid directive ident: {cs}")
+                    ctx.append(cs)
+                v0 = unescape_cell(raw_cells[b_idx][1][1:], strict)
+                vals.append(v0); toks.append(CellToken(v0))
+                for op, cb in raw_cells[b_idx + 1 :]:
+                    if op:
+                        sv = cb.decode("utf-8"); vals.append(sv); toks.append(CellToken(sv, True, cb))
+                    elif cb.startswith(b"$!"):
+                        sv = cb.decode("utf-8"); vals.append(sv); toks.append(CellToken(sv))
+                    else:
+                        sv = unescape_cell(cb, strict); vals.append(sv); toks.append(CellToken(sv))
             state["directives"].append(DirectiveRow(root, ctx, vals, toks, row_rs))
             if root == "$shit":
                 if ctx == ["ver"] and vals: state["version"] = vals[0]
@@ -775,31 +819,142 @@ def _repair_cells(seg: str) -> str:
     return "".join(out)
 
 
+def _sep_len_at(buf: bytes, pos: int) -> int:
+    n = len(buf)
+    if pos < n and buf[pos] == 0x1E:
+        return 1
+    if pos + 1 < n and buf[pos] == 0xC2 and buf[pos + 1] == 0xA4:
+        return 2
+    return 0
+
+
+def extract_sheet(raw: Union[str, bytes, bytearray]) -> str:
+    """Extracts an inline SHIT sheet ($#!... or $shit#...) from noisy text.
+    Collision-free against Section 12.6 ($!...#!) address spans and skips inside @<BYTES>! payloads.
+    """
+    text = raw.decode("utf-8") if isinstance(raw, (bytes, bytearray)) else raw
+    if not text:
+        return ""
+    stripped = "".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("```"))
+    buf = strip_inert_newlines(stripped)
+    n = len(buf)
+    if n < 3:
+        return ""
+
+    start_pos = -1
+    is_slug = False
+    i = 0
+    while i < n:
+        if buf[i] == 0x24:
+            if i + 2 < n and buf[i + 1] == 0x23 and buf[i + 2] == 0x21:
+                start_pos = i; is_slug = True; break
+            if i + 5 < n and buf[i : i + 6] == b"$shit#":
+                start_pos = i; is_slug = False; break
+            if i + 1 < n and buf[i + 1] == 0x21:
+                j = i + 2
+                while j < n:
+                    if buf[j] == 0x23 and j + 1 < n and buf[j + 1] == 0x21:
+                        j += 2; break
+                    sp = _sep_len_at(buf, j)
+                    if sp > 0:
+                        j += sp; break
+                    if buf[j] in (0x20, 0x09):
+                        break
+                    j += 1
+                i = j
+                continue
+        i += 1
+    if start_pos < 0:
+        return ""
+
+    bookend = False
+    body_start = start_pos
+    if is_slug:
+        bsep = _sep_len_at(buf, start_pos + 3)
+        if bsep > 0:
+            bookend = True
+            body_start = start_pos + 3 + bsep
+        else:
+            p = start_pos + 3
+            hash_idx = -1
+            bang_idx = -1
+            verb_ok = True
+            while p < n:
+                if _sep_len_at(buf, p) > 0:
+                    break
+                if buf[p] == 0x23 and hash_idx < 0:
+                    hash_idx = p
+                    dp = p + 1
+                    while dp < n and 0x30 <= buf[dp] <= 0x39:
+                        dp += 1
+                    if dp > p + 1 and dp < n and buf[dp] == 0x21:
+                        bang_idx = dp
+                    break
+                if buf[p] <= 0x20 or buf[p] in (0x21, 0x24, 0x7F):
+                    verb_ok = False; break
+                p += 1
+            if verb_ok and hash_idx > start_pos + 3 and bang_idx > hash_idx + 1:
+                v_str = buf[start_pos + 3 : hash_idx].decode("utf-8")
+                blen = int(buf[hash_idx + 1 : bang_idx].decode("ascii"))
+                bpos = bang_idx + 1
+                if bpos + blen <= n:
+                    return "$#!" + v_str + ROW_SEP + buf[bpos : bpos + blen].decode("utf-8")
+
+    pos = body_start
+    at_cell_start = True
+    last_sep_end = 0
+    while pos < n:
+        if at_cell_start and buf[pos] == 0x40:
+            dp = pos + 1
+            while dp < n and 0x30 <= buf[dp] <= 0x39:
+                dp += 1
+            if dp > pos + 1 and dp < n and buf[dp] == 0x21:
+                op_len = int(buf[pos + 1 : dp].decode("ascii"))
+                pend = dp + 1 + op_len
+                if pend <= n:
+                    pos = pend; at_cell_start = False; continue
+        if at_cell_start and pos + 1 < n and buf[pos] == 0x24 and buf[pos + 1] == 0x21:
+            pos += 2
+            while pos < n:
+                if buf[pos] == 0x23 and pos + 1 < n and buf[pos + 1] == 0x21:
+                    pos += 2; at_cell_start = False; break
+                if _sep_len_at(buf, pos) > 0:
+                    break
+                pos += 1
+            continue
+        if bookend and at_cell_start and pos + 2 < n and buf[pos : pos + 3] == b"$#!":
+            if _sep_len_at(buf, pos + 3) > 0:
+                return buf[body_start:pos].decode("utf-8")
+        if buf[pos] == 0x23:
+            at_cell_start = True; pos += 1; continue
+        sp = _sep_len_at(buf, pos)
+        if sp > 0:
+            last_sep_end = pos + sp
+            if not bookend and pos + sp < n and buf[pos + sp] == 0x21:
+                return buf[start_pos : pos + sp + 1].decode("utf-8")
+            pos += sp; at_cell_start = True; continue
+        at_cell_start = False
+        pos += 1
+    if bookend:
+        if last_sep_end > body_start:
+            return buf[body_start:last_sep_end].decode("utf-8")
+        return buf[body_start:n].decode("utf-8")
+    if last_sep_end > start_pos:
+        return buf[start_pos:last_sep_end].decode("utf-8")
+    return buf[start_pos:n].decode("utf-8")
+
+
 def sanitize_boundary(raw_text: str) -> str:
-    cleaned = "".join(ln for ln in raw_text.splitlines() if not ln.lstrip().startswith("```")).replace("\r", "").replace("\n", "")
-    st = cleaned.find("$shit#")
-    if st != -1:
-        s = cleaned[st:]; i, n, at_b = 0, len(s), True
-        while i < n:
-            ch = s[i]
-            if at_b and ch == "@":
-                j = i + 1
-                while j < n and "0" <= s[j] <= "9": j += 1
-                if j > i + 1 and j < n and s[j] == "!":
-                    i = _find_opaque_end(s, j, int(s[i + 1 : j])); at_b = False; continue
-            if ch in (ROW_SEP, ROW_SEP_RS):
-                if i + 1 < n and s[i + 1] == BANG: s = s[: i + 2]; break
-                at_b = True
-            elif ch == "#": at_b = True
-            else: at_b = False
-            i += 1
-        cleaned = s
+    cleaned = extract_sheet(raw_text)
+    if not cleaned:
+        cleaned = "".join(ln for ln in raw_text.splitlines() if not ln.lstrip().startswith("```")).replace("\r", "").replace("\n", "")
     hc = cleaned.endswith(ROW_SEP + BANG) or cleaned.endswith(ROW_SEP_RS + BANG)
     core = cleaned[:-1] if hc else cleaned
-    m = re.search(r"\$shit#wire#bytes#![0-9]+(?:\u00a4|\x1e)", core)
+    m = re.search(r"\$(shit#wire#bytes#!|#!wire#bytes#)([0-9]+)(\u00a4|\x1e)", core)
     if m:
-        pre, sc, bod = _repair_cells(core[: m.start()]), core[m.end() - 1], _repair_cells(core[m.end() :])
-        reb = f"{pre}$shit#wire#bytes#!{len(bod.encode('utf-8'))}{sc}{bod}"
+        pre, sc, bod = _repair_cells(core[: m.start()]), m.group(3), _repair_cells(core[m.end() :])
+        hdr = "$#!wire#bytes#" if m.group(1).startswith("#!") else "$shit#wire#bytes#!"
+        reb = f"{pre}{hdr}{len(bod.encode('utf-8'))}{sc}{bod}"
     else:
         reb = _repair_cells(core)
     return reb + (BANG if hc else "")

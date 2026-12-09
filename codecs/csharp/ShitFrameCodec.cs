@@ -114,7 +114,7 @@ public static class ShitFrameCodec
     private static readonly Regex AtDigitsBang = new(@"^@[0-9]+!", RegexOptions.Compiled);
     private static readonly Regex IdentRe = new(@"^[A-Za-z0-9_.\-/]+$", RegexOptions.Compiled);
     private static readonly Regex JsonNumRe = new(@"^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$", RegexOptions.Compiled);
-    private static readonly Regex WireBytesRe = new(@"\$shit#wire#bytes#![0-9]+(?:\u00a4|\x1e)", RegexOptions.Compiled);
+    private static readonly Regex WireBytesRe = new(@"\$(shit#wire#bytes#!|#!wire#bytes#)([0-9]+)(\u00a4|\x1e)", RegexOptions.Compiled);
     private static readonly Regex XmlEntRe = new(@"&(amp|lt|gt|quot|apos|#x[0-9A-Fa-f]+|#[0-9]+);", RegexOptions.Compiled);
     private static readonly HashSet<string> SupportedExts = new(StringComparer.Ordinal) { "core@6.9", "raw@6.9", "kv@6.9", "tab@6.9", "json@6.9", "xml@6.9", "storm@6.9" };
 
@@ -371,30 +371,93 @@ public static class ShitFrameCodec
             }
 
             bool isDir = false;
-            if (leading == 0 && rc.Count >= 2 && !rc[0].Op && rc[0].Len > 0 && buf[rc[0].Off] == 0x24)
+            if (leading == 0 && rc.Count >= 2 && !rc[0].Op && rc[0].Len > 0 && buf[rc[0].Off] == 0x24 && !(rc[0].Len >= 2 && buf[rc[0].Off + 1] == 0x21))
                 for (int i = 1; i < rc.Count; i++) if (!rc[i].Op && rc[i].Len > 0 && buf[rc[i].Off] == 0x21) { isDir = true; break; }
 
             if (isDir)
             {
-                string rName = StrictUtf8.GetString(buf, rc[0].Off + 1, rc[0].Len - 1);
-                if (strict && !IdentRe.IsMatch(rName)) throw new ShitDecodeException($"invalid directive root: {rName}");
-                string root = "$" + rName;
-                var ctx = new List<string>(); int bIdx = -1;
-                for (int i = 1; i < rc.Count; i++)
-                {
-                    if (!rc[i].Op && rc[i].Len > 0 && buf[rc[i].Off] == 0x21) { bIdx = i; break; }
-                    if (rc[i].Op) throw new ShitDecodeException("opaque cell in directive context");
-                    string cs = StrictUtf8.GetString(buf, rc[i].Off, rc[i].Len);
-                    if (strict && !IdentRe.IsMatch(cs)) throw new ShitDecodeException($"invalid ident: {cs}");
-                    ctx.Add(cs);
-                }
+                var ctx = new List<string>();
                 var vals = new List<string>(); var toks = new List<CellToken>();
-                string v0 = UnescapeCell(buf.AsSpan(rc[bIdx].Off + 1, rc[bIdx].Len - 1), strict);
-                vals.Add(v0); toks.Add(new CellToken(v0));
-                for (int i = bIdx + 1; i < rc.Count; i++)
+                string root;
+                bool isSlug = rc[0].Len == 1 && !rc[1].Op && rc[1].Len >= 1 && buf[rc[1].Off] == 0x21;
+                if (isSlug)
                 {
-                    if (rc[i].Op) { byte[] cp = buf.AsSpan(rc[i].Off, rc[i].Len).ToArray(); string sv = StrictUtf8.GetString(cp); vals.Add(sv); toks.Add(new CellToken(sv, true, cp)); }
-                    else { string sv = UnescapeCell(buf.AsSpan(rc[i].Off, rc[i].Len), strict); vals.Add(sv); toks.Add(new CellToken(sv)); }
+                    int vStart = 2;
+                    if (rc[1].Len == 1)
+                    {
+                        root = "$#!";
+                    }
+                    else
+                    {
+                        string verb = StrictUtf8.GetString(buf, rc[1].Off + 1, rc[1].Len - 1);
+                        if (strict && !IdentRe.IsMatch(verb)) throw new ShitDecodeException($"invalid directive ident: {verb}");
+                        if (verb == "sym")
+                        {
+                            root = "$sym";
+                            if (rc.Count >= 4)
+                            {
+                                if (rc[2].Op) throw new ShitDecodeException("opaque cell in directive context");
+                                string cs = StrictUtf8.GetString(buf, rc[2].Off, rc[2].Len);
+                                if (strict && !IdentRe.IsMatch(cs)) throw new ShitDecodeException($"invalid ident: {cs}");
+                                ctx.Add(cs); vStart = 3;
+                            }
+                        }
+                        else if (verb is "tab" or "json" or "xml" or "kv" or "storm" or "raw")
+                        {
+                            root = "$shit"; ctx.Add("codec"); ctx.Add(verb);
+                        }
+                        else if (verb is "ver" or "boot" or "name" or "req")
+                        {
+                            root = "$shit"; ctx.Add(verb);
+                        }
+                        else if (verb is "codec" or "wire" or "chk" or "delim" or "rule" or "ai")
+                        {
+                            root = "$shit"; ctx.Add(verb);
+                            if (rc.Count >= 4)
+                            {
+                                if (rc[2].Op) throw new ShitDecodeException("opaque cell in directive context");
+                                string cs = StrictUtf8.GetString(buf, rc[2].Off, rc[2].Len);
+                                if (strict && !IdentRe.IsMatch(cs)) throw new ShitDecodeException($"invalid ident: {cs}");
+                                ctx.Add(cs); vStart = 3;
+                            }
+                        }
+                        else
+                        {
+                            root = "$#!"; ctx.Add(verb);
+                        }
+                    }
+                    if (vStart >= rc.Count) { vals.Add(string.Empty); toks.Add(new CellToken(string.Empty)); }
+                    else
+                    {
+                        for (int i = vStart; i < rc.Count; i++)
+                        {
+                            if (rc[i].Op) { byte[] cp = buf.AsSpan(rc[i].Off, rc[i].Len).ToArray(); string sv = StrictUtf8.GetString(cp); vals.Add(sv); toks.Add(new CellToken(sv, true, cp)); }
+                            else if (rc[i].Len >= 2 && buf[rc[i].Off] == 0x24 && buf[rc[i].Off + 1] == 0x21) { string sv = StrictUtf8.GetString(buf, rc[i].Off, rc[i].Len); vals.Add(sv); toks.Add(new CellToken(sv)); }
+                            else { string sv = UnescapeCell(buf.AsSpan(rc[i].Off, rc[i].Len), strict); vals.Add(sv); toks.Add(new CellToken(sv)); }
+                        }
+                    }
+                }
+                else
+                {
+                    string rName = StrictUtf8.GetString(buf, rc[0].Off + 1, rc[0].Len - 1);
+                    if (strict && !IdentRe.IsMatch(rName)) throw new ShitDecodeException($"invalid directive root: {rName}");
+                    root = "$" + rName;
+                    int bIdx = -1;
+                    for (int i = 1; i < rc.Count; i++)
+                    {
+                        if (!rc[i].Op && rc[i].Len > 0 && buf[rc[i].Off] == 0x21) { bIdx = i; break; }
+                        if (rc[i].Op) throw new ShitDecodeException("opaque cell in directive context");
+                        string cs = StrictUtf8.GetString(buf, rc[i].Off, rc[i].Len);
+                        if (strict && !IdentRe.IsMatch(cs)) throw new ShitDecodeException($"invalid ident: {cs}");
+                        ctx.Add(cs);
+                    }
+                    string v0 = UnescapeCell(buf.AsSpan(rc[bIdx].Off + 1, rc[bIdx].Len - 1), strict);
+                    vals.Add(v0); toks.Add(new CellToken(v0));
+                    for (int i = bIdx + 1; i < rc.Count; i++)
+                    {
+                        if (rc[i].Op) { byte[] cp = buf.AsSpan(rc[i].Off, rc[i].Len).ToArray(); string sv = StrictUtf8.GetString(cp); vals.Add(sv); toks.Add(new CellToken(sv, true, cp)); }
+                        else { string sv = UnescapeCell(buf.AsSpan(rc[i].Off, rc[i].Len), strict); vals.Add(sv); toks.Add(new CellToken(sv)); }
+                    }
                 }
                 st.Directives.Add(new DirectiveRow(root, ctx, vals, toks, rowRs));
                 if (root == "$shit")
@@ -747,35 +810,142 @@ public static class ShitFrameCodec
         return sb.ToString();
     }
 
-    public static string SanitizeBoundary(string rawText)
+    public static string ExtractSheet(string rawText)
     {
-        var sb = new StringBuilder();
+        if (string.IsNullOrEmpty(rawText)) return string.Empty;
+        var sb = new StringBuilder(rawText.Length);
         foreach (string ln in rawText.Split(new[] { "\r\n", "\n", "\r" }, StringSplitOptions.None))
             if (!ln.TrimStart().StartsWith("```", StringComparison.Ordinal)) sb.Append(ln);
-        string cl = sb.ToString();
-        int st = cl.IndexOf("$shit#", StringComparison.Ordinal);
-        if (st >= 0)
+        byte[] buf = StripInertNewlines(sb.ToString());
+        int n = buf.Length;
+        if (n < 3) return string.Empty;
+
+        int startPos = -1;
+        bool isSlug = false;
+        int i = 0;
+        while (i < n)
         {
-            string s = cl[st..]; int i = 0; bool atB = true;
-            while (i < s.Length)
+            if (buf[i] == 0x24)
             {
-                char ch = s[i];
-                if (atB && ch == '@')
+                if (i + 2 < n && buf[i + 1] == 0x23 && buf[i + 2] == 0x21) { startPos = i; isSlug = true; break; }
+                if (i + 5 < n && buf[i + 1] == (byte)'s' && buf[i + 2] == (byte)'h' && buf[i + 3] == (byte)'i' && buf[i + 4] == (byte)'t' && buf[i + 5] == 0x23)
                 {
-                    int j = i + 1; while (j < s.Length && s[j] is >= '0' and <= '9') j++;
-                    if (j > i + 1 && j < s.Length && s[j] == '!') { i = FindOpaqueEnd(s, j, int.Parse(s[(i + 1)..j], CultureInfo.InvariantCulture)); atB = false; continue; }
+                    startPos = i; isSlug = false; break;
                 }
-                if (ch is '\u00a4' or '\x1e') { if (i + 1 < s.Length && s[i + 1] == '!') { cl = s[..(i + 2)]; break; } atB = true; }
-                else if (ch == '#') atB = true; else atB = false;
-                i++;
+                if (i + 1 < n && buf[i + 1] == 0x21)
+                {
+                    int j = i + 2;
+                    while (j < n)
+                    {
+                        if (buf[j] == 0x23 && j + 1 < n && buf[j + 1] == 0x21) { j += 2; break; }
+                        int sp = SepAt(buf, j, n);
+                        if (sp > 0) { j += sp; break; }
+                        if (buf[j] is 0x20 or 0x09) break;
+                        j++;
+                    }
+                    i = j; continue;
+                }
             }
-            if (i >= s.Length) cl = s;
+            i++;
+        }
+        if (startPos < 0) return string.Empty;
+
+        bool bookend = false;
+        int bodyStart = startPos;
+        if (isSlug)
+        {
+            int bsep = SepAt(buf, startPos + 3, n);
+            if (bsep > 0)
+            {
+                bookend = true;
+                bodyStart = startPos + 3 + bsep;
+            }
+            else
+            {
+                int p = startPos + 3, hashIdx = -1, bangIdx = -1;
+                bool verbOk = true;
+                while (p < n)
+                {
+                    if (SepAt(buf, p, n) > 0) break;
+                    if (buf[p] == 0x23 && hashIdx < 0)
+                    {
+                        hashIdx = p; int dp = p + 1;
+                        while (dp < n && buf[dp] is >= (byte)'0' and <= (byte)'9') dp++;
+                        if (dp > p + 1 && dp < n && buf[dp] == 0x21) bangIdx = dp;
+                        break;
+                    }
+                    if (buf[p] <= 0x20 || buf[p] is 0x21 or 0x24 or 0x7F) { verbOk = false; break; }
+                    p++;
+                }
+                if (verbOk && hashIdx > startPos + 3 && bangIdx > hashIdx + 1)
+                {
+                    string vStr = StrictUtf8.GetString(buf, startPos + 3, hashIdx - (startPos + 3));
+                    int blen = int.Parse(Encoding.ASCII.GetString(buf, hashIdx + 1, bangIdx - hashIdx - 1), CultureInfo.InvariantCulture);
+                    int bpos = bangIdx + 1;
+                    if (bpos + blen <= n) return "$#!" + vStr + RowSep + StrictUtf8.GetString(buf, bpos, blen);
+                }
+            }
+        }
+
+        int pos = bodyStart, lastSepEnd = 0;
+        bool atCellStart = true;
+        while (pos < n)
+        {
+            if (atCellStart && buf[pos] == 0x40)
+            {
+                int dp = pos + 1;
+                while (dp < n && buf[dp] is >= (byte)'0' and <= (byte)'9') dp++;
+                if (dp > pos + 1 && dp < n && buf[dp] == 0x21)
+                {
+                    int pend = dp + 1 + int.Parse(Encoding.ASCII.GetString(buf, pos + 1, dp - pos - 1), CultureInfo.InvariantCulture);
+                    if (pend <= n) { pos = pend; atCellStart = false; continue; }
+                }
+            }
+            if (atCellStart && pos + 1 < n && buf[pos] == 0x24 && buf[pos + 1] == 0x21)
+            {
+                pos += 2;
+                while (pos < n)
+                {
+                    if (buf[pos] == 0x23 && pos + 1 < n && buf[pos + 1] == 0x21) { pos += 2; atCellStart = false; break; }
+                    if (SepAt(buf, pos, n) > 0) break;
+                    pos++;
+                }
+                continue;
+            }
+            if (bookend && atCellStart && pos + 2 < n && buf[pos] == 0x24 && buf[pos + 1] == 0x23 && buf[pos + 2] == 0x21)
+            {
+                if (SepAt(buf, pos + 3, n) > 0) return StrictUtf8.GetString(buf, bodyStart, pos - bodyStart);
+            }
+            if (buf[pos] == 0x23) { atCellStart = true; pos++; continue; }
+            int sp = SepAt(buf, pos, n);
+            if (sp > 0)
+            {
+                lastSepEnd = pos + sp;
+                if (!bookend && pos + sp < n && buf[pos + sp] == 0x21)
+                    return StrictUtf8.GetString(buf, startPos, (pos + sp + 1) - startPos);
+                pos += sp; atCellStart = true; continue;
+            }
+            atCellStart = false; pos++;
+        }
+        if (bookend) return StrictUtf8.GetString(buf, bodyStart, (lastSepEnd > bodyStart ? lastSepEnd : n) - bodyStart);
+        return StrictUtf8.GetString(buf, startPos, (lastSepEnd > startPos ? lastSepEnd : n) - startPos);
+    }
+
+    public static string SanitizeBoundary(string rawText)
+    {
+        string cl = ExtractSheet(rawText);
+        if (string.IsNullOrEmpty(cl))
+        {
+            var sb = new StringBuilder();
+            foreach (string ln in rawText.Split(new[] { "\r\n", "\n", "\r" }, StringSplitOptions.None))
+                if (!ln.TrimStart().StartsWith("```", StringComparison.Ordinal)) sb.Append(ln);
+            cl = sb.ToString();
         }
         bool hc = cl.EndsWith(RowSep + "!", StringComparison.Ordinal) || cl.EndsWith(RowSepRs + "!", StringComparison.Ordinal);
         string core = hc ? cl[..^1] : cl;
         var m = WireBytesRe.Match(core);
         string reb = m.Success
-            ? $"{RepairCells(core[..m.Index])}$shit#wire#bytes#!{StrictUtf8.GetByteCount(RepairCells(core[(m.Index + m.Length)..]))}{core[m.Index + m.Length - 1]}{RepairCells(core[(m.Index + m.Length)..])}"
+            ? $"{RepairCells(core[..m.Index])}{(m.Groups[1].Value.StartsWith("#!", StringComparison.Ordinal) ? "$#!wire#bytes#" : "$shit#wire#bytes#!")}{StrictUtf8.GetByteCount(RepairCells(core[(m.Index + m.Length)..]))}{m.Groups[3].Value}{RepairCells(core[(m.Index + m.Length)..])}"
             : RepairCells(core);
         return hc ? reb + "!" : reb;
     }

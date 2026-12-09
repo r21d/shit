@@ -255,7 +255,89 @@ function Set-ShitClipboardText {
 function Test-ShitInlineWire {
     param([AllowEmptyString()][string]$Text)
     if ([string]::IsNullOrEmpty($Text)) { return $false }
-    return ($Text.Contains([string][char]0x00A4) -or $Text.Contains([string][char]0x001E))
+    if ($Text.Contains([string][char]0x00A4) -or $Text.Contains([string][char]0x001E)) { return $true }
+    if ($Text.Contains('$#!') -or $Text.Contains('$shit#')) { return $true }
+    return $false
+}
+
+function Test-ShitResultFrame {
+    param([AllowEmptyString()][string]$Text)
+    if ([string]::IsNullOrWhiteSpace($Text)) { return $false }
+    $flat = ($Text -replace "[\r\n]", '').Trim()
+    $rd = [string][char]0x00A4
+    $rs = [string][char]0x001E
+    $norm = $flat.Replace($rs, $rd)
+    if ($norm.StartsWith('$shit#codec#tab#!6.9' + $rd + 'id#target#rc#out' + $rd)) { return $true }
+    if ($norm.StartsWith('id#target#rc#out' + $rd)) { return $true }
+    if ($norm.StartsWith('err#')) { return $true }
+    return $false
+}
+
+function Resolve-InlineWireInput {
+    param([string[]]$Rest, [switch]$FallbackClipboard)
+    $rd = [string][char]0x00A4
+    $rs = [string][char]0x001E
+    $vs = [string][char]0x00B7
+    if ($null -ne $Rest -and $Rest.Count -gt 0) {
+        $raw = Read-Payload -Rest $Rest
+        $flat = ($raw -replace "[\r\n]", '').Trim()
+        if ($flat.StartsWith($vs)) { $flat = $flat.TrimStart([char]0x00B7) }
+        if ((Test-ShitInlineWire $flat) -and -not ($flat.EndsWith($rd) -or $flat.EndsWith($rs) -or $flat.EndsWith($rd + '!') -or $flat.EndsWith($rs + '!'))) {
+            $flat = $flat + $rd
+        }
+        return $flat
+    }
+    if ($FallbackClipboard) {
+        return (Get-ShitClipboardText)
+    }
+    return (Read-SpoolText)
+}
+
+function Find-ShitLuaBin {
+    foreach ($n in @('luajit', 'lua', 'lua5.4', 'lua5.3')) {
+        $gc = Get-Command $n -ErrorAction SilentlyContinue
+        if ($gc) { return $gc.Source }
+    }
+    return $null
+}
+
+function Invoke-ShitLuaWire {
+    param([Parameter(Mandatory)][string]$Wire)
+    $luaBin = Find-ShitLuaBin
+    if (-not $luaBin) { throw 'luajit or lua not on PATH' }
+    $luaDir = Join-ShitPath (Get-ShitRepoRoot) 'codecs' 'lua'
+    $luaDirFwd = $luaDir -replace '\\', '/'
+    $chunk = 'package.path=[[' + $luaDirFwd + '/?.lua;]]..package.path io.write(require("shit_codec").run_wire(io.read("*a")))'
+    return (Invoke-ShitProcess -File $luaBin -ArgList @('-e', $chunk) -StdinText $Wire)
+}
+
+function Resolve-ShitSheetPayload {
+    param([AllowEmptyString()][string]$RawText)
+    if ([string]::IsNullOrWhiteSpace($RawText)) { return '' }
+    $ex = Read-ShitSheet -RawText $RawText
+    if (-not [string]::IsNullOrEmpty($ex)) { return $ex }
+    return ($RawText -replace "[\r\n]", '')
+}
+
+function Read-SpoolText {
+    $redirected = $false
+    try { $redirected = [Console]::IsInputRedirected } catch { $redirected = $false }
+    if ($redirected) { return (Read-StreamText) }
+    $sb = New-Object System.Text.StringBuilder
+    $rd = [string][char]0x00A4
+    $rs = [string][char]0x001E
+    while ($true) {
+        $line = [Console]::ReadLine()
+        if ($null -eq $line) { break }
+        if ($line -eq '' -and $sb.Length -gt 0) { break }
+        if ($sb.Length -gt 0) { [void]$sb.Append("`n") }
+        [void]$sb.Append($line)
+        $cand = ($sb.ToString() -replace "[\r\n]", '')
+        if ($cand.EndsWith($rd + '!') -or $cand.EndsWith($rs + '!') -or ($cand.StartsWith('$#!' + $rd) -and $cand.Length -gt 5 -and ($cand.EndsWith('$#!' + $rd) -or $cand.EndsWith('$#!' + $rd + '!')))) {
+            break
+        }
+    }
+    return $sb.ToString()
 }
 
 function Split-ShitBatchRows {
@@ -320,6 +402,7 @@ function Split-ShitBatchRows {
         if (-not $isDirective -and $cells.Count -ge 3) {
             $id  = ConvertFrom-ShitCell -Wire $cells[0] -Strict $false
             $tgt = (ConvertFrom-ShitCell -Wire $cells[1] -Strict $false).ToLowerInvariant()
+            if ($id -eq 'id' -and $tgt -eq 'target' -and $cells[2] -eq 'rc') { continue }
             $rows.Add(@{ Id = $id; Target = $tgt; RawCmd = $cells[2]; IsOpaque = $isOpaqueCmd })
         }
     }
@@ -327,7 +410,7 @@ function Split-ShitBatchRows {
 }
 
 function Invoke-ShitTarget {
-    param([string]$Target, [string]$RawCmd, [bool]$IsOpaque)
+    param([string]$Target, [string]$RawCmd, [bool]$IsOpaque, [string]$RowId = '1')
     $rc = 0
     $res = ''
     try {
@@ -342,11 +425,41 @@ function Invoke-ShitTarget {
         $cmdText = if ($IsOpaque) { $RawCmd } else { ConvertFrom-ShitCell -Wire $RawCmd -Strict $false }
         $cmdText = Resolve-ShitAnchor -Text $cmdText
 
-        if ($Target -in 'local', '.', 'self', 'host') {
+        if ($Target -in 'local', '.', 'self', 'host', 'pwsh') {
             $global:LASTEXITCODE = 0
             $sb  = [scriptblock]::Create($cmdText)
             $res = (& $sb 2>&1 | Out-String -Width 4096).Trim()
             if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { $rc = [int]$LASTEXITCODE }
+        } elseif ($Target -eq 'lua' -or $Target.StartsWith('lua:')) {
+            $rd = [string][char]0x00A4
+            $luaChunk = $cmdText
+            if ($Target.Length -gt 4) {
+                $fn = $Target.Substring(4)
+                if ($fn -and -not $cmdText.Contains($fn)) {
+                    $argQuoted = '"' + ($cmdText.Replace('\', '\\').Replace('"', '\"').Replace("`r", '').Replace("`n", '\n')) + '"'
+                    $luaChunk = "if type(_G['$fn']) == 'function' then return _G['$fn']($argQuoted) end; $cmdText"
+                }
+            }
+            $opCell = ConvertTo-ShitOpaqueCell -Payload $luaChunk
+            $luaWire = 'call#' + (ConvertTo-ShitCell -Value $RowId) + '#lua.exec#' + $opCell + $rd
+            $reply = Invoke-ShitLuaWire -Wire $luaWire
+            $parsed = ConvertFrom-ShitStream -Wire $reply -Strict $false
+            if ($parsed.Rows.Count -gt 0) {
+                $r0 = $parsed.Rows[0].Cells
+                if ($r0.Count -ge 3 -and $r0[0].Value -eq 'ok') {
+                    $res = $r0[2].Value
+                } elseif ($r0.Count -ge 4 -and $r0[0].Value -eq 'err') {
+                    $rc = 1
+                    $res = $r0[2].Value + ':' + $r0[3].Value
+                } else {
+                    $res = $reply.TrimEnd([char]0x00A4, [char]0x001E)
+                }
+            } else {
+                $res = $reply
+            }
+        } elseif ($Target -eq 'swarm') {
+            $swArgs = @($cmdText -split '\s+' | Where-Object { $_ -ne '' })
+            $res = (Invoke-ShitSwarm -SubArgs $swArgs | Out-String).Trim()
         } elseif ($Target -eq 'vm' -or $Target.StartsWith('vm:')) {
             $vmName = if ($Target.Length -gt 3) { $Target.Substring(3) } else { $env:SHIT_VM }
             if (-not $vmName) { throw 'vm_name_required (use vm:<name> or set SHIT_VM)' }
@@ -387,14 +500,51 @@ function Invoke-ShitTarget {
 }
 
 function Invoke-ShitBatch {
-    param([string]$Wire, [switch]$ToClipboard)
+    param([string]$Wire, [switch]$ToClipboard, [switch]$GuardResultFrame)
     $rd = [string][char]0x00A4
-    $rows = Split-ShitBatchRows -Wire $Wire
+    if ($GuardResultFrame -and (Test-ShitResultFrame $Wire)) {
+        Write-ShitErr -Code 'clip' -Message 'clipboard contains prior result frame'
+        return
+    }
+    $clean = Resolve-ShitSheetPayload -RawText $Wire
+    if ([string]::IsNullOrWhiteSpace($clean)) {
+        Write-ShitErr -Code 'empty' -Message 'empty payload'
+        return
+    }
+    if ($GuardResultFrame -and (Test-ShitResultFrame $clean)) {
+        Write-ShitErr -Code 'clip' -Message 'clipboard contains prior result frame'
+        return
+    }
+    $parsedHdr = $null
+    try { $parsedHdr = ConvertFrom-ShitStream -Wire $clean -Strict $false } catch { $parsedHdr = $null }
+    if ($null -ne $parsedHdr -and $parsedHdr.Directives.Count -gt 0) {
+        $d0 = $parsedHdr.Directives[0]
+        if ($d0.Root -eq '$#!' -and $d0.Context.Count -ge 1) {
+            $v0 = $d0.Context[0].ToLowerInvariant()
+            if ($v0 -eq 'lua') {
+                $rows = Split-ShitBatchRows -Wire $clean
+                $hasLuaBatch = $false
+                foreach ($r in $rows) { if ($r.Target -eq 'lua' -or $r.Target.StartsWith('lua:') -or $r.Target -in 'local', '.', 'self', 'host', 'pwsh', 'mcast') { $hasLuaBatch = $true; break } }
+                if (-not $hasLuaBatch) {
+                    $luaOut = Invoke-ShitLuaWire -Wire $clean
+                    if ($ToClipboard) { Set-ShitClipboardText -Text $luaOut }
+                    Write-Canonical $luaOut
+                    return
+                }
+            } elseif ($v0 -eq 'boot') {
+                $bw = Get-BootstrapWire
+                if ($ToClipboard) { Set-ShitClipboardText -Text $bw }
+                Write-Canonical $bw
+                return
+            }
+        }
+    }
+    $rows = Split-ShitBatchRows -Wire $clean
     $out  = New-Object System.Collections.Generic.List[string]
     $out.Add('$shit#codec#tab#!6.9' + $rd)
     $out.Add((ConvertTo-ShitRow -Cells @('id', 'target', 'rc', 'out')))
     foreach ($r in $rows) {
-        $exec = Invoke-ShitTarget -Target $r.Target -RawCmd $r.RawCmd -IsOpaque $r.IsOpaque
+        $exec = Invoke-ShitTarget -Target $r.Target -RawCmd $r.RawCmd -IsOpaque $r.IsOpaque -RowId ([string]$r.Id)
         $out.Add((ConvertTo-ShitRow -Cells @([string]$r.Id, [string]$r.Target, [string]$exec.Rc, [string]$exec.Out)))
     }
     $resultWire = $out.ToArray() -join ''
@@ -606,11 +756,13 @@ $cmd = $rawFirst.ToLowerInvariant()
 $rest = @()
 if ($args.Count -gt 1) { $rest = @($args[1..($args.Count - 1)]) }
 
+$knownCmds = @('clip', 'batch', '-', 'eat', 'sheet', 'spool', 'mcast', 'swarm', 'boot', 'enc', 'dec', 'json', 'unjson', 'xml', 'unxml', 'tab', 'csv', 'lua', 'call', 'udp', 'ps2tab', 'run', 'sanitize', 'check')
+
 try {
-    # Auto-detect inline SHIT wire from direct argument or piped stdin
-    if (Test-ShitInlineWire $rawFirst) {
-        $joined = if ($args.Count -gt 1) { ($args -join ' ') } else { $rawFirst }
-        Invoke-ShitBatch -Wire $joined
+    # Auto-detect inline SHIT wire from unquoted paste or piped stdin
+    $allJoined = if ($args.Count -gt 0) { ($args -join ' ') } else { '' }
+    if ((Test-ShitInlineWire $rawFirst) -or ($args.Count -gt 0 -and -not ($knownCmds -contains $cmd) -and (Test-ShitInlineWire $allJoined))) {
+        Invoke-ShitBatch -Wire $allJoined
         exit 0
     }
     if (-not $cmd) {
@@ -623,8 +775,22 @@ try {
 
     switch ($cmd) {
         'clip' {
-            $clipText = Get-ShitClipboardText
-            Invoke-ShitBatch -Wire $clipText -ToClipboard
+            $clipText = Resolve-InlineWireInput -Rest $rest -FallbackClipboard
+            Invoke-ShitBatch -Wire $clipText -ToClipboard -GuardResultFrame
+        }
+        'eat' {
+            $wire = Resolve-InlineWireInput -Rest $rest
+            Invoke-ShitBatch -Wire $wire
+        }
+        'sheet' {
+            $rawTxt = if ($rest.Count -gt 0) { Read-Payload -Rest $rest } else { Read-SpoolText }
+            $ex = Read-ShitSheet -RawText $rawTxt
+            if ([string]::IsNullOrEmpty($ex)) { Write-ShitErr -Code 'nosheet' -Message 'no $#! or $shit# sheet found'; exit 2 }
+            Write-Canonical $ex
+        }
+        'spool' {
+            $wire = Read-SpoolText
+            Invoke-ShitBatch -Wire $wire
         }
         'batch' {
             $wire = Read-Payload -Rest $rest
@@ -674,7 +840,7 @@ try {
         'tab' {
             $text = Read-Payload -Rest $rest
             $flat = $text -replace "[\r\n]", ''
-            if ($flat.Contains([string][char]0x00A4) -or $flat.StartsWith('$shit#')) {
+            if ($flat.Contains([string][char]0x00A4) -or $flat.StartsWith('$shit#') -or $flat.StartsWith('$#!')) {
                 $parsed = ConvertFrom-ShitTab -Wire $flat
                 $colArr = [string[]]@($parsed.Columns)
                 $rowArr = @()
@@ -705,21 +871,14 @@ try {
             $stdout.Flush()
         }
         'lua' {
-            $flat = (Read-Payload -Rest $rest) -replace "[\r\n]", ''
+            $flat = Resolve-ShitSheetPayload -RawText (Read-Payload -Rest $rest)
             if ([string]::IsNullOrWhiteSpace($flat)) { Write-ShitErr -Code 'empty' -Message 'empty payload'; exit 2 }
             $rd = [string][char]0x00A4
-            if (-not $flat.StartsWith('call#')) { $flat = 'call#lua#lua.exec#' + $flat }
-            if (-not ($flat.EndsWith($rd) -or $flat.EndsWith([string][char]0x1E))) { $flat = $flat + $rd }
-            $luaBin = $null
-            foreach ($n in @('luajit', 'lua', 'lua5.4', 'lua5.3')) {
-                $gc = Get-Command $n -ErrorAction SilentlyContinue
-                if ($gc) { $luaBin = $gc.Source; break }
+            if (-not ($flat.StartsWith('call#') -or $flat.StartsWith('$#!') -or $flat.StartsWith('$shit#'))) {
+                $flat = 'call#lua#lua.exec#' + (ConvertTo-ShitOpaqueCell -Payload $flat)
             }
-            if (-not $luaBin) { Write-ShitErr -Code 'nolua' -Message 'luajit or lua not on PATH'; exit 127 }
-            $luaDir = Join-ShitPath (Get-ShitRepoRoot) 'codecs' 'lua'
-            $luaDirFwd = $luaDir -replace '\\', '/'
-            $chunk = 'package.path=[[' + $luaDirFwd + '/?.lua;]]..package.path io.write(require("shit_codec").run_wire(io.read("*a")))'
-            $out = Invoke-ShitProcess -File $luaBin -ArgList @('-e', $chunk) -StdinText $flat
+            if (-not ($flat.EndsWith($rd) -or $flat.EndsWith([string][char]0x1E))) { $flat = $flat + $rd }
+            $out = Invoke-ShitLuaWire -Wire $flat
             Write-Canonical $out
         }
         'call' {
@@ -778,7 +937,7 @@ try {
                 exit 2
             }
             $scriptText = $null
-            if ($wire.StartsWith('$shit#') -and $wire.Contains('#codec#json#!')) {
+            if (($wire.StartsWith('$shit#') -and $wire.Contains('#codec#json#!')) -or ($wire.StartsWith('$#!') -and ($wire.Contains('#json#') -or $wire.Contains('#codec#json#')))) {
                 $jsonStr = ConvertFrom-ShitJson -Wire $wire
                 $obj = $jsonStr | ConvertFrom-Json
                 if ($null -ne $obj.PSObject.Properties['script']) {
@@ -786,7 +945,7 @@ try {
                 } else {
                     throw 'json payload missing "script" field'
                 }
-            } elseif ($wire.StartsWith('$') -and -not $wire.StartsWith('$shit#')) {
+            } elseif ($wire.StartsWith('$') -and -not $wire.StartsWith('$shit#') -and -not $wire.StartsWith('$#!')) {
                 $f = ConvertFrom-ShitFrame -FrameText $wire
                 $scriptText = ConvertFrom-ShitCell -Wire $f.Payload -Strict $false
             } else {
@@ -806,7 +965,7 @@ try {
             Write-Canonical (ConvertTo-ShitRow -Cells @('status', 'ok', 'rows', [string]$res.Rows.Count, 'directives', [string]$res.Directives.Count, 'rawlf', [string]$lf))
         }
         default {
-            Write-Canonical (ConvertTo-ShitRow -Cells @('err', 'usage', 'enc dec json unjson xml unxml tab csv run lua call udp mcast swarm batch clip ps2tab sanitize boot check'))
+            Write-Canonical (ConvertTo-ShitRow -Cells @('err', 'usage', 'eat sheet spool enc dec json unjson xml unxml tab csv run lua call udp mcast swarm batch clip ps2tab sanitize boot check'))
             exit 2
         }
     }

@@ -97,6 +97,26 @@ foreach ($nv in $V.negative) {
     } catch { $failed = $true }
     if (-not $failed) { throw "FAIL [pwsh:neg:$($nv.id)]: expected error" }
 }
+foreach ($md in $V.mutable_shebang.directives) {
+    if ($md.op -eq 'json') { Assert-Eq (ConvertFrom-ShitJson -Wire $md.wire) $md.expected_json "pwsh:ms:json:$($md.id)" }
+    elseif ($md.op -eq 'xml') { Assert-Eq (ConvertFrom-ShitXml -Wire $md.wire) $md.expected_xml "pwsh:ms:xml:$($md.id)" }
+    elseif ($md.op -eq 'kv') {
+        $pairs = ConvertFrom-ShitKv -Wire $md.wire
+        Assert-Eq $pairs.Count $md.expected_pairs.Count "pwsh:ms:kv:count:$($md.id)"
+        for ($i = 0; $i -lt $pairs.Count; $i++) {
+            Assert-Eq $pairs[$i].Key $md.expected_pairs[$i][0] "pwsh:ms:kv:k:$($md.id)"
+            Assert-Eq $pairs[$i].Value $md.expected_pairs[$i][1] "pwsh:ms:kv:v:$($md.id)"
+        }
+    }
+    elseif ($md.op -eq 'tab') {
+        $dt = ConvertFrom-ShitTab -Wire $md.wire
+        Assert-Eq $dt.Columns.Count $md.expected_columns.Count "pwsh:ms:tab:cols:$($md.id)"
+        Assert-Eq $dt.Rows.Count $md.expected_rows.Count "pwsh:ms:tab:rows:$($md.id)"
+    }
+}
+foreach ($ex in $V.mutable_shebang.extract) {
+    Assert-Eq (Read-ShitSheet -RawText $ex.raw) $ex.expected "pwsh:ms:extract:$($ex.id)"
+}
 Write-Host '  PowerShell: PASS'
 
 $py = $null; foreach ($cand in @('python', 'python3')) { $cmd = Get-Command $cand -ErrorAction SilentlyContinue; if ($cmd -and $cmd.Source -notlike '*WindowsApps*') { & $cmd.Source -c 'import sys' 2>$null; if ($LASTEXITCODE -eq 0) { $py = $cmd.Source; break } } }
@@ -153,6 +173,15 @@ for nv in V['negative']:
     except Exception:
         ok = True
     assert ok, f"expected failure for {nv['id']}"
+for md in V['mutable_shebang']['directives']:
+    if md['op'] == 'json': assert sc.shit_to_json_str(md['wire']) == md['expected_json']
+    elif md['op'] == 'xml': assert sc.shit_to_xml(md['wire']) == md['expected_xml']
+    elif md['op'] == 'kv': assert [[k, v] for k, v in sc.decode_kv(md['wire'])] == md['expected_pairs']
+    elif md['op'] == 'tab':
+        cols, rows = sc.decode_tab(md['wire'])
+        assert cols == md['expected_columns'] and rows == md['expected_rows']
+for ex in V['mutable_shebang']['extract']:
+    assert sc.extract_sheet(ex['raw']) == ex['expected'], f"extract mismatch for {ex['id']}"
 print('  Python: PASS')
 "@
     if ($LASTEXITCODE -ne 0) { throw 'Python conformance failed' }
@@ -220,6 +249,19 @@ for (const nv of V.negative) {
     else if (nv.op === 'frame') sc.decodeFrame(nv.wire);
     else sc.parseStream(nv.wire);
   });
+}
+for (const md of V.mutable_shebang.directives) {
+  if (md.op === 'json') assert.equal(sc.shitToJsonStr(md.wire), md.expected_json);
+  else if (md.op === 'xml') assert.equal(sc.shitToXml(md.wire), md.expected_xml);
+  else if (md.op === 'kv') assert.deepEqual(sc.decodeKv(md.wire), md.expected_pairs);
+  else if (md.op === 'tab') {
+    const dt = sc.decodeTab(md.wire);
+    assert.deepEqual(dt.columns, md.expected_columns);
+    assert.deepEqual(dt.rows, md.expected_rows);
+  }
+}
+for (const ex of V.mutable_shebang.extract) {
+  assert.equal(sc.extractSheet(ex.raw), ex.expected, `extract mismatch: ${ex.id}`);
 }
 console.log('  TypeScript: PASS');
 "@
