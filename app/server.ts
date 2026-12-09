@@ -25,6 +25,8 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
+const APP_BASE = '/d/';
+const APP_BASE_NO_SLASH = '/d';
 const IS_PROD = process.env.NODE_ENV === 'production';
 
 function readRepoFile(relPath: string): string {
@@ -578,17 +580,20 @@ async function startServer(): Promise<void> {
     }
   });
 
+  // The app is served under APP_BASE (/d/). Keep this in step with vite.config.ts `base`
+  // and the <base href> in index.html.
   if (!IS_PROD) {
     const { createServer } = await import('vite');
     const vite = await createServer({
       server: { middlewareMode: true },
       appType: 'spa',
+      base: APP_BASE,
     });
     app.use(vite.middlewares);
   } else {
     const distDir = path.join(__dirname, 'dist');
-    app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
+    app.use(APP_BASE_NO_SLASH, express.static(distDir));
+    app.get(new RegExp(`^${APP_BASE_NO_SLASH}(/.*)?$`), (_req, res) => {
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }

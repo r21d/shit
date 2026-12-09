@@ -3,6 +3,7 @@ import angular from '@analogjs/vite-plugin-angular';
 import tailwindcss from '@tailwindcss/vite';
 
 export default defineConfig({
+  base: '/d/',
   plugins: [
     angular({
       tsconfig: './tsconfig.json',
