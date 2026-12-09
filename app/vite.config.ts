@@ -7,6 +7,8 @@ export default defineConfig({
   plugins: [
     angular({
       tsconfig: './tsconfig.json',
+      // Analog's component HMR requests a relative @ng/component URL that 404s under base '/d/'.
+      liveReload: false,
     }),
     tailwindcss(),
   ],
@@ -14,6 +16,10 @@ export default defineConfig({
     outDir: 'dist',
     emptyOutDir: true,
     target: 'es2022',
+  },
+  server: {
+    // codecs/ts lives at the repository root, outside app/.
+    fs: { allow: ['..'] },
   },
   resolve: {
     mainFields: ['module'],

@@ -1,4 +1,5 @@
 // R-PLANE: Zoneless Angular 21+ Bootstrap
+import './styles.css';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { bootstrapApplication } from '@angular/platform-browser';
 import { provideRouter } from '@angular/router';
