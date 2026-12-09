@@ -2,7 +2,7 @@
 # Pure 7-bit ASCII. PowerShell 5.1+ and 7+ on Windows and on Linux (x86_64, arm64).
 # No native code. Bash reaches this through cli/shit or: pwsh -NoProfile -File shit.ps1
 # Every SHIT emission is one canonical inline line: zero raw LF, CR, or ASCII space.
-# Do not reference the automatic input variable. On pwsh -File that binds bash's
+# Do not reference the automatic pipe variable. On pwsh -File that binds bash's
 # pipe to the engine and leaves the console stream empty.
 $ErrorActionPreference = 'Stop'
 $utf8 = New-Object System.Text.UTF8Encoding $false
@@ -10,10 +10,25 @@ try { [Console]::InputEncoding = $utf8 } catch { }
 try { [Console]::OutputEncoding = $utf8 } catch { }
 $OutputEncoding = $utf8
 
+if (-not (Get-Variable -Name ShitVmSessions -Scope Global -ErrorAction SilentlyContinue)) {
+    $global:ShitVmSessions = @{}
+}
+
 function Get-ShitHere {
     $here = $PSScriptRoot
     if (-not $here) { $here = Split-Path -Parent $MyInvocation.MyCommand.Path }
     return $here
+}
+
+function Get-ShitRepoRoot {
+    if ($env:SHIT_ROOT) { return $env:SHIT_ROOT }
+    $here = Get-ShitHere
+    if ($here) {
+        $parent = Split-Path -Parent $here
+        if ($parent) { return $parent }
+        return $here
+    }
+    return (Get-Location).Path
 }
 
 function Join-ShitPath {
@@ -23,6 +38,16 @@ function Join-ShitPath {
         else { $acc = Join-Path $acc ([string]$part) }
     }
     return $acc
+}
+
+function Resolve-ShitAnchor {
+    param([AllowEmptyString()][string]$Text)
+    if ([string]::IsNullOrEmpty($Text)) { return $Text }
+    $repo = Get-ShitRepoRoot
+    $homeDir = if ($env:USERPROFILE) { $env:USERPROFILE } else { $env:HOME }
+    $out = $Text.Replace('@repo', $repo)
+    if ($homeDir) { $out = $out.Replace('@home', $homeDir) }
+    return $out
 }
 
 function Get-ShitModulePath {
@@ -68,8 +93,8 @@ function Invoke-ShitProcess {
     $psi.UseShellExecute = $false
     $psi.StandardOutputEncoding = $utf8
     $p = [System.Diagnostics.Process]::Start($psi)
-    $in = $utf8.GetBytes($StdinText)
-    $p.StandardInput.BaseStream.Write($in, 0, $in.Length)
+    $inBytes = $utf8.GetBytes($StdinText)
+    $p.StandardInput.BaseStream.Write($inBytes, 0, $inBytes.Length)
     $p.StandardInput.BaseStream.Flush()
     $p.StandardInput.Close()
     $out = $p.StandardOutput.ReadToEnd()
@@ -165,6 +190,257 @@ function Receive-ShitUdpWire {
     } finally { $udp.Close() }
 }
 
+function Send-ShitMulticast {
+    param(
+        [string]$Payload,
+        [string]$Group = $(if ($env:SHIT_MCAST_GROUP) { $env:SHIT_MCAST_GROUP } else { '239.21.0.1' }),
+        [int]$Port     = $(if ($env:SHIT_MCAST_PORT)  { [int]$env:SHIT_MCAST_PORT } else { 24100 }),
+        [int]$WaitMs   = 250
+    )
+    $rd = [string][char]0x00A4
+    $rs = [string][char]0x001E
+    $wire = if ($Payload.EndsWith($rd) -or $Payload.EndsWith($rs)) { $Payload } else { $Payload + $rd }
+    $bytes = $utf8.GetBytes($wire)
+    $mcast = [System.Net.IPAddress]::Parse($Group)
+    $dest  = New-Object System.Net.IPEndPoint ($mcast, $Port)
+    $udp   = New-Object System.Net.Sockets.UdpClient 0
+    try {
+        $udp.MulticastLoopback = $true
+        $udp.Ttl = 1
+        $sent = $udp.Send($bytes, $bytes.Length, $dest)
+        $replies = New-Object System.Collections.Generic.List[string]
+        if ($WaitMs -gt 0) {
+            $deadline = [DateTime]::UtcNow.AddMilliseconds($WaitMs)
+            $remote = New-Object System.Net.IPEndPoint ([System.Net.IPAddress]::Any, 0)
+            while ([DateTime]::UtcNow -lt $deadline) {
+                $rem = [int][Math]::Ceiling(($deadline - [DateTime]::UtcNow).TotalMilliseconds)
+                if ($rem -le 0) { break }
+                $udp.Client.ReceiveTimeout = $rem
+                try {
+                    $rx = $udp.Receive([ref]$remote)
+                    $txt = ($utf8.GetString($rx)).Replace($rs, $rd)
+                    if ($txt -ne $wire) { $replies.Add($txt) }
+                } catch [System.Net.Sockets.SocketException] {
+                    break
+                }
+            }
+        }
+        if ($replies.Count -gt 0) { return ($replies.ToArray() -join '') }
+        return ('mcast_sent=' + $sent + ' group=' + $Group + ':' + $Port)
+    } finally {
+        $udp.Dispose()
+    }
+}
+
+function Get-ShitClipboardText {
+    $isWin = ($PSVersionTable.PSEdition -eq 'Desktop') -or [bool]$IsWindows
+    if ($isWin) { return (Get-Clipboard -Raw) }
+    if (Get-Command wl-paste -ErrorAction SilentlyContinue) { return (& wl-paste --no-newline 2>$null | Out-String) }
+    if (Get-Command xclip -ErrorAction SilentlyContinue)    { return (& xclip -o -selection clipboard 2>$null | Out-String) }
+    if (Get-Command xsel -ErrorAction SilentlyContinue)     { return (& xsel --clipboard --output 2>$null | Out-String) }
+    if (Get-Command pbpaste -ErrorAction SilentlyContinue)  { return (& pbpaste 2>$null | Out-String) }
+    throw 'no_clipboard_tool_found'
+}
+
+function Set-ShitClipboardText {
+    param([string]$Text)
+    $isWin = ($PSVersionTable.PSEdition -eq 'Desktop') -or [bool]$IsWindows
+    if ($isWin) { Set-Clipboard -Value $Text; return }
+    if (Get-Command wl-copy -ErrorAction SilentlyContinue) { $Text | & wl-copy; return }
+    if (Get-Command xclip -ErrorAction SilentlyContinue)   { $Text | & xclip -i -selection clipboard; return }
+    if (Get-Command xsel -ErrorAction SilentlyContinue)    { $Text | & xsel --clipboard --input; return }
+    if (Get-Command pbcopy -ErrorAction SilentlyContinue)  { $Text | & pbcopy; return }
+}
+
+function Test-ShitInlineWire {
+    param([AllowEmptyString()][string]$Text)
+    if ([string]::IsNullOrEmpty($Text)) { return $false }
+    return ($Text.Contains([string][char]0x00A4) -or $Text.Contains([string][char]0x001E))
+}
+
+function Split-ShitBatchRows {
+    param([string]$Wire)
+    $buf  = $utf8.GetBytes($Wire)
+    $len  = $buf.Length
+    $pos  = 0
+    $rows = New-Object System.Collections.Generic.List[hashtable]
+
+    while ($pos -lt $len) {
+        while ($pos -lt $len -and ($buf[$pos] -eq 0x0D -or $buf[$pos] -eq 0x0A)) { $pos++ }
+        if ($pos -ge $len) { break }
+        if ($buf[$pos] -eq 0x1E) { $pos++; continue }
+        if ($buf[$pos] -eq 0xC2 -and ($pos + 1) -lt $len -and $buf[$pos + 1] -eq 0xA4) { $pos += 2; continue }
+
+        $isDirective = ($buf[$pos] -eq 0x24)
+        $cells = New-Object System.Collections.Generic.List[string]
+        $isOpaqueCmd = $false
+        $rowDone = $false
+
+        while (-not $rowDone -and $pos -lt $len) {
+            if ($buf[$pos] -eq 0x40) {
+                $d = $pos + 1
+                while ($d -lt $len -and $buf[$d] -ge 0x30 -and $buf[$d] -le 0x39) { $d++ }
+                if ($d -gt ($pos + 1) -and $d -lt $len -and $buf[$d] -eq 0x21) {
+                    $n = [int]([System.Text.Encoding]::ASCII.GetString($buf, $pos + 1, $d - ($pos + 1)))
+                    $pStart = $d + 1
+                    $pEnd   = [Math]::Min($len, $pStart + $n)
+                    if ($cells.Count -eq 2) { $isOpaqueCmd = $true }
+                    $cells.Add($utf8.GetString($buf, $pStart, $pEnd - $pStart))
+                    $pos = $pEnd
+                    if ($pos -lt $len -and $buf[$pos] -eq 0x23) { $pos++ }
+                    elseif ($pos -lt $len -and $buf[$pos] -eq 0x1E) { $pos++; $rowDone = $true }
+                    elseif ($pos -lt $len -and $buf[$pos] -eq 0xC2 -and ($pos + 1) -lt $len -and $buf[$pos + 1] -eq 0xA4) { $pos += 2; $rowDone = $true }
+                    continue
+                }
+            }
+
+            $cStart = $pos
+            $takeRest = (-not $isDirective -and $cells.Count -ge 2)
+            while ($pos -lt $len) {
+                if (-not $takeRest -and $buf[$pos] -eq 0x23) {
+                    $cells.Add($utf8.GetString($buf, $cStart, $pos - $cStart))
+                    $pos++; break
+                }
+                if ($buf[$pos] -eq 0x1E) {
+                    $cells.Add($utf8.GetString($buf, $cStart, $pos - $cStart))
+                    $pos++; $rowDone = $true; break
+                }
+                if ($buf[$pos] -eq 0xC2 -and ($pos + 1) -lt $len -and $buf[$pos + 1] -eq 0xA4) {
+                    $cells.Add($utf8.GetString($buf, $cStart, $pos - $cStart))
+                    $pos += 2; $rowDone = $true; break
+                }
+                $pos++
+            }
+            if (-not $rowDone -and $pos -ge $len) {
+                $cells.Add($utf8.GetString($buf, $cStart, $pos - $cStart))
+                $rowDone = $true
+            }
+        }
+
+        if (-not $isDirective -and $cells.Count -ge 3) {
+            $id  = ConvertFrom-ShitCell -Wire $cells[0] -Strict $false
+            $tgt = (ConvertFrom-ShitCell -Wire $cells[1] -Strict $false).ToLowerInvariant()
+            $rows.Add(@{ Id = $id; Target = $tgt; RawCmd = $cells[2]; IsOpaque = $isOpaqueCmd })
+        }
+    }
+    return $rows
+}
+
+function Invoke-ShitTarget {
+    param([string]$Target, [string]$RawCmd, [bool]$IsOpaque)
+    $rc = 0
+    $res = ''
+    try {
+        if ($Target -eq 'mcast' -or $Target.StartsWith('mcast:')) {
+            $grp  = if ($env:SHIT_MCAST_GROUP) { $env:SHIT_MCAST_GROUP } else { '239.21.0.1' }
+            $port = if ($env:SHIT_MCAST_PORT)  { [int]$env:SHIT_MCAST_PORT } else { 24100 }
+            if ($Target -match '^mcast:([^:]+):(\d+)$') { $grp = $Matches[1]; $port = [int]$Matches[2] }
+            $res = Send-ShitMulticast -Payload $RawCmd -Group $grp -Port $port
+            return @{ Rc = 0; Out = $res }
+        }
+
+        $cmdText = if ($IsOpaque) { $RawCmd } else { ConvertFrom-ShitCell -Wire $RawCmd -Strict $false }
+        $cmdText = Resolve-ShitAnchor -Text $cmdText
+
+        if ($Target -in 'local', '.', 'self', 'host') {
+            $global:LASTEXITCODE = 0
+            $sb  = [scriptblock]::Create($cmdText)
+            $res = (& $sb 2>&1 | Out-String -Width 4096).Trim()
+            if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { $rc = [int]$LASTEXITCODE }
+        } elseif ($Target -eq 'vm' -or $Target.StartsWith('vm:')) {
+            $vmName = if ($Target.Length -gt 3) { $Target.Substring(3) } else { $env:SHIT_VM }
+            if (-not $vmName) { throw 'vm_name_required (use vm:<name> or set SHIT_VM)' }
+            $sess = $global:ShitVmSessions[$vmName]
+            if ($sess -and $sess.State -eq 'Opened') {
+                $res = (Invoke-Command -Session $sess -ScriptBlock { param($c) Invoke-Expression $c 2>&1 | Out-String -Width 4096 } -ArgumentList $cmdText).Trim()
+            } else {
+                $ip = $null
+                if (Get-Command Get-VMNetworkAdapter -ErrorAction SilentlyContinue) {
+                    $ip = (Get-VMNetworkAdapter -VMName $vmName -ErrorAction SilentlyContinue).IPAddresses |
+                        Where-Object { $_ -match '^\d+\.\d+\.\d+\.\d+$' } | Select-Object -First 1
+                }
+                if ($ip) {
+                    $dest = if ($env:SHIT_SSH_USER) { "$($env:SHIT_SSH_USER)@$ip" } else { $ip }
+                    $global:LASTEXITCODE = 0
+                    $res = (& ssh -o BatchMode=yes -o ConnectTimeout=3 $dest $cmdText 2>&1 | Out-String -Width 4096).Trim()
+                    if ($LASTEXITCODE -ne 0) { $rc = [int]$LASTEXITCODE; $res = "vm=$vmName ip=$ip $res" }
+                } else {
+                    $rc = 2
+                    $res = "no_vmbus_or_ip:vm=$vmName"
+                }
+            }
+        } elseif ($Target.StartsWith('ssh:')) {
+            $dest = $Target.Substring(4)
+            if (-not $dest) { throw 'ssh_target_required (use ssh:user@host)' }
+            $global:LASTEXITCODE = 0
+            $res = (& ssh -o BatchMode=yes -o ConnectTimeout=3 $dest $cmdText 2>&1 | Out-String -Width 4096).Trim()
+            if ($LASTEXITCODE -ne 0) { $rc = [int]$LASTEXITCODE }
+        } else {
+            $rc = 1
+            $res = "unknown_target:$Target"
+        }
+    } catch {
+        $rc = 1
+        $res = $_.Exception.Message
+    }
+    return @{ Rc = $rc; Out = $res }
+}
+
+function Invoke-ShitBatch {
+    param([string]$Wire, [switch]$ToClipboard)
+    $rd = [string][char]0x00A4
+    $rows = Split-ShitBatchRows -Wire $Wire
+    $out  = New-Object System.Collections.Generic.List[string]
+    $out.Add('$shit#codec#tab#!6.9' + $rd)
+    $out.Add((ConvertTo-ShitRow -Cells @('id', 'target', 'rc', 'out')))
+    foreach ($r in $rows) {
+        $exec = Invoke-ShitTarget -Target $r.Target -RawCmd $r.RawCmd -IsOpaque $r.IsOpaque
+        $out.Add((ConvertTo-ShitRow -Cells @([string]$r.Id, [string]$r.Target, [string]$exec.Rc, [string]$exec.Out)))
+    }
+    $resultWire = $out.ToArray() -join ''
+    if ($ToClipboard) { Set-ShitClipboardText -Text $resultWire }
+    Write-Canonical $resultWire
+}
+
+function Invoke-ShitSwarm {
+    param([string[]]$SubArgs)
+    $action = if ($SubArgs.Count -gt 0) { ([string]$SubArgs[0]).ToLowerInvariant() } else { 'start' }
+    $worker = Join-ShitPath (Get-ShitRepoRoot) 'skeleton' 'lua' 'udp_transport.lua'
+    $pidFile = Join-ShitPath ([System.IO.Path]::GetTempPath()) 'shit-swarm.pids'
+    $luaBin = Get-Command luajit -ErrorAction SilentlyContinue
+    if (-not $luaBin) { throw 'luajit not found on PATH' }
+
+    if ($action -eq 'test') {
+        $out = Invoke-ShitProcess -File $luaBin.Source -ArgList @($worker, '--selftest') -StdinText ''
+        Write-Canonical (ConvertTo-ShitRow -Cells @('swarm', 'test', $out.Trim()))
+        return
+    }
+    if ($action -eq 'stop') {
+        $rd = [string][char]0x00A4
+        $ack = Send-ShitMulticast -Payload ('$ctrl#stop#!' + $rd) -WaitMs 200
+        if (Test-Path -LiteralPath $pidFile) {
+            foreach ($line in (Get-Content -LiteralPath $pidFile -ErrorAction SilentlyContinue)) {
+                if ($line -match '^\d+$') { Stop-Process -Id ([int]$line) -Force -ErrorAction SilentlyContinue }
+            }
+            Remove-Item -LiteralPath $pidFile -Force -ErrorAction SilentlyContinue
+        }
+        Write-Canonical (ConvertTo-ShitRow -Cells @('swarm', 'stopped', $ack))
+        return
+    }
+    $count = 3
+    if ($action -match '^\d+$') { $count = [int]$action }
+    elseif ($SubArgs.Count -ge 2 -and $SubArgs[1] -match '^\d+$') { $count = [int]$SubArgs[1] }
+
+    $pids = New-Object System.Collections.Generic.List[string]
+    for ($i = 1; $i -le $count; $i++) {
+        $argLine = ('"{0}" --node w{1}' -f $worker, $i)
+        if ($env:SHIT_MCAST_IFACE) { $argLine += (' --iface ' + $env:SHIT_MCAST_IFACE) }
+        $p = Start-Process -FilePath $luaBin.Source -ArgumentList $argLine -NoNewWindow -PassThru
+        $pids.Add([string]$p.Id)
+    }
+    [System.IO.File]::WriteAllLines($pidFile, $pids.ToArray(), $utf8)
+    Write-Canonical (ConvertTo-ShitRow -Cells @('swarm', 'started', [string]$count, ($pids.ToArray() -join ',')))
+}
 
 function Test-ShitLeaf {
     param([string]$Path)
@@ -189,7 +465,7 @@ function Read-StreamText {
         }
     }
     # In-process pwsh pipeline. The variable name is built so this file never
-    # contains the automatic input token (that token drains a bash pipe).
+    # contains the automatic pipe token (that token drains a bash pipe).
     if ($script:ExpectPipe) {
         $pipeName = 'in' + 'put'
         $enum = Get-Variable -Name $pipeName -ValueOnly -ErrorAction SilentlyContinue
@@ -325,15 +601,52 @@ function ConvertTo-FrameWire {
 Import-Module (Get-ShitModulePath) -Force
 
 $script:ExpectPipe = $MyInvocation.ExpectingInput
-$cmd = ''
+$rawFirst = if ($args.Count -gt 0) { [string]$args[0] } else { '' }
+$cmd = $rawFirst.ToLowerInvariant()
 $rest = @()
-if ($args.Count -gt 0) {
-    $cmd = ('' + $args[0]).ToLowerInvariant()
-    if ($args.Count -gt 1) { $rest = @($args[1..($args.Count - 1)]) }
-}
+if ($args.Count -gt 1) { $rest = @($args[1..($args.Count - 1)]) }
 
 try {
+    # Auto-detect inline SHIT wire from direct argument or piped stdin
+    if (Test-ShitInlineWire $rawFirst) {
+        $joined = if ($args.Count -gt 1) { ($args -join ' ') } else { $rawFirst }
+        Invoke-ShitBatch -Wire $joined
+        exit 0
+    }
+    if (-not $cmd) {
+        $piped = Read-StreamText
+        if (Test-ShitInlineWire $piped) {
+            Invoke-ShitBatch -Wire $piped
+            exit 0
+        }
+    }
+
     switch ($cmd) {
+        'clip' {
+            $clipText = Get-ShitClipboardText
+            Invoke-ShitBatch -Wire $clipText -ToClipboard
+        }
+        'batch' {
+            $wire = Read-Payload -Rest $rest
+            Invoke-ShitBatch -Wire $wire
+        }
+        '-' {
+            $wire = Read-StreamText
+            Invoke-ShitBatch -Wire $wire
+        }
+        'mcast' {
+            if ($rest.Count -lt 1) { Write-ShitErr -Code 'usage' -Message 'mcast <wire> [group:port]'; exit 2 }
+            $grp  = if ($env:SHIT_MCAST_GROUP) { $env:SHIT_MCAST_GROUP } else { '239.21.0.1' }
+            $port = if ($env:SHIT_MCAST_PORT)  { [int]$env:SHIT_MCAST_PORT } else { 24100 }
+            $wire = [string]$rest[0]
+            if ($rest.Count -ge 2 -and ([string]$rest[1]) -match '^([^:]+):(\d+)$') {
+                $grp = $Matches[1]; $port = [int]$Matches[2]
+            }
+            Write-Canonical (Send-ShitMulticast -Payload $wire -Group $grp -Port $port)
+        }
+        'swarm' {
+            Invoke-ShitSwarm -SubArgs $rest
+        }
         'boot' { Write-Canonical (Get-BootstrapWire) }
         'enc' {
             $path = 'DOC'
@@ -351,7 +664,6 @@ try {
         'dec' {
             $text = Read-Payload -Rest $rest
             $view = ConvertFrom-ShitFrame -FrameText $text
-            $rs = [string][char]0x00A4
             $wire = (ConvertTo-ShitRow -Cells @('path', [string]$view.Path)) + (ConvertTo-ShitRow -Cells @('size', [string]$view.Size)) + (ConvertTo-ShitRow -Cells @('payload', [string]$view.Payload))
             Write-Canonical $wire
         }
@@ -404,7 +716,7 @@ try {
                 if ($gc) { $luaBin = $gc.Source; break }
             }
             if (-not $luaBin) { Write-ShitErr -Code 'nolua' -Message 'luajit or lua not on PATH'; exit 127 }
-            $luaDir = Join-ShitPath (Split-Path -Parent (Get-ShitHere)) 'codecs' 'lua'
+            $luaDir = Join-ShitPath (Get-ShitRepoRoot) 'codecs' 'lua'
             $luaDirFwd = $luaDir -replace '\\', '/'
             $chunk = 'package.path=[[' + $luaDirFwd + '/?.lua;]]..package.path io.write(require("shit_codec").run_wire(io.read("*a")))'
             $out = Invoke-ShitProcess -File $luaBin -ArgList @('-e', $chunk) -StdinText $flat
@@ -431,7 +743,7 @@ try {
                 if (-not $srv) { $g = Get-Command 'shitserver' -ErrorAction SilentlyContinue; if ($g) { $srv = $g.Source } }
                 if ($srv) { $file = $srv; $al = @() }
                 else {
-                    $proj = Join-ShitPath (Split-Path -Parent (Get-ShitHere)) 'server' 'ShitServer.csproj'
+                    $proj = Join-ShitPath (Get-ShitRepoRoot) 'server' 'ShitServer.csproj'
                     $file = 'dotnet'; $al = @('run', '--project', $proj, '--')
                 }
                 $out = Invoke-ShitProcess -File $file -ArgList $al -StdinText $wire
@@ -480,6 +792,7 @@ try {
             } else {
                 $scriptText = ConvertFrom-ShitCell -Wire $wire -Strict $false
             }
+            $scriptText = Resolve-ShitAnchor -Text $scriptText
             $global:LASTEXITCODE = 0
             & ([scriptblock]::Create($scriptText))
             if ($null -ne $LASTEXITCODE) { exit [int]$LASTEXITCODE }
@@ -493,7 +806,7 @@ try {
             Write-Canonical (ConvertTo-ShitRow -Cells @('status', 'ok', 'rows', [string]$res.Rows.Count, 'directives', [string]$res.Directives.Count, 'rawlf', [string]$lf))
         }
         default {
-            Write-Canonical (ConvertTo-ShitRow -Cells @('err', 'usage', 'enc dec json unjson xml unxml tab csv run lua call udp ps2tab sanitize boot check'))
+            Write-Canonical (ConvertTo-ShitRow -Cells @('err', 'usage', 'enc dec json unjson xml unxml tab csv run lua call udp mcast swarm batch clip ps2tab sanitize boot check'))
             exit 2
         }
     }
