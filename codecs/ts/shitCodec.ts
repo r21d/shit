@@ -124,6 +124,20 @@ export function unescape_cell(wire: string | Uint8Array, strict = true): string 
   return out + flushU8(buf, strict);
 }
 
+/** Section 12.6: "$!" + escaped breadcrumb segments joined by "#" + "#!". First segment "" means POSIX root. */
+export function encode_addr(segments: readonly string[]): string {
+  if (!segments.length) throw new ShitDecodeError("address needs at least one segment");
+  return "$!" + segments.map((s) => escape_cell(s)).join("#") + "#!";
+}
+
+/** Section 12.6: unescaped segments of an address cell; a trailing "" marks a directory (##!). */
+export function decode_addr(cell: string, strict = false): string[] {
+  if (!cell.startsWith("$!")) throw new ShitDecodeError("not an address cell");
+  let body = cell.slice(2);
+  if (body.endsWith("#!")) body = body.slice(0, -2);
+  return body.split("#").map((s) => unescape_cell(s, strict));
+}
+
 export function encodeOpaqueCell(payload: string | Uint8Array): string {
   const c = stripInertNewlines(payload);
   return `@${c.length}!${decodeUtf8(c)}`;
@@ -219,6 +233,23 @@ function parseRegion(buf: Uint8Array, start: number, end: number, st: PState, st
             else throw new ShitFramingError("invalid byte after @<BYTES>!");
           }
         }
+      }
+      if (!isOp && pos + 1 < end && buf[pos] === 0x24 && buf[pos + 1] === 0x21) {
+        // Section 12.6 address span: '#' splits breadcrumbs; '#!' closes; row delimiter closes implicitly.
+        const cs = pos; pos += 2;
+        while (true) {
+          if (pos >= end) throw new ShitFramingError("unterminated row");
+          if (buf[pos] === 0x23 && pos + 1 < end && buf[pos + 1] === 0x21) {
+            pos += 2; rawCells.push([false, buf.subarray(cs, pos)]);
+            const sa = sepAt(buf, pos, end);
+            if (sa > 0) { rowRs = sa === 1; if (rowRs) st.usedRs = true; pos += sa; done = true; }
+            break;
+          }
+          const sa = sepAt(buf, pos, end);
+          if (sa > 0) { rawCells.push([false, buf.subarray(cs, pos)]); rowRs = sa === 1; if (rowRs) st.usedRs = true; pos += sa; done = true; break; }
+          pos++;
+        }
+        isOp = true;
       }
       if (!isOp) {
         const cs = pos;
