@@ -99,6 +99,137 @@ inline std::vector<std::string> decode_addr(std::string_view wire_addr, bool str
     return segs;
 }
 
+inline std::string strip_inert_and_fences(std::string_view raw) {
+    std::string out;
+    out.reserve(raw.size());
+    size_t i = 0, n = raw.size();
+    while (i < n) {
+        size_t ls = i;
+        while (i < n && raw[i] != '\n' && raw[i] != '\r') i++;
+        std::string_view line = raw.substr(ls, i - ls);
+        size_t trim = 0;
+        while (trim < line.size() && (line[trim] == ' ' || line[trim] == '\t')) trim++;
+        if (!(trim + 3 <= line.size() && line.substr(trim, 3) == "```")) {
+            out.append(line);
+        }
+        while (i < n && (raw[i] == '\r' || raw[i] == '\n')) i++;
+    }
+    return out;
+}
+
+inline std::string extract_sheet(std::string_view raw) {
+    if (raw.empty()) return "";
+    std::string cleaned = strip_inert_and_fences(raw);
+    const auto* buf = reinterpret_cast<const uint8_t*>(cleaned.data());
+    size_t n = cleaned.size();
+    if (n < 3) return "";
+
+    size_t start_pos = std::string::npos;
+    bool is_slug = false;
+    for (size_t i = 0; i < n;) {
+        if (buf[i] == 0x24) {
+            if (i + 2 < n && buf[i + 1] == 0x23 && buf[i + 2] == 0x21) {
+                start_pos = i; is_slug = true; break;
+            }
+            if (i + 5 < n && cleaned.compare(i, 6, "$shit#") == 0) {
+                start_pos = i; is_slug = false; break;
+            }
+            if (i + 1 < n && buf[i + 1] == 0x21) {
+                size_t j = i + 2;
+                while (j < n) {
+                    if (buf[j] == 0x23 && j + 1 < n && buf[j + 1] == 0x21) { j += 2; break; }
+                    int sp = row_sep_len(std::span<const uint8_t>(buf, n), j);
+                    if (sp > 0) { j += static_cast<size_t>(sp); break; }
+                    if (buf[j] == 0x20 || buf[j] == 0x09) break;
+                    j++;
+                }
+                i = j; continue;
+            }
+        }
+        i++;
+    }
+    if (start_pos == std::string::npos) return "";
+
+    std::span<const uint8_t> sp_all(buf, n);
+    bool bookend = false;
+    size_t body_start = start_pos;
+    if (is_slug) {
+        int bsep = row_sep_len(sp_all, start_pos + 3);
+        if (bsep > 0) {
+            bookend = true;
+            body_start = start_pos + 3 + static_cast<size_t>(bsep);
+        } else {
+            size_t p = start_pos + 3, hash_idx = std::string::npos, bang_idx = std::string::npos;
+            bool verb_ok = true;
+            while (p < n) {
+                if (row_sep_len(sp_all, p) > 0) break;
+                if (buf[p] == 0x23 && hash_idx == std::string::npos) {
+                    hash_idx = p;
+                    size_t dp = p + 1;
+                    while (dp < n && buf[dp] >= '0' && buf[dp] <= '9') dp++;
+                    if (dp > p + 1 && dp < n && buf[dp] == '!') bang_idx = dp;
+                    break;
+                }
+                if (buf[p] <= 0x20 || buf[p] == '!' || buf[p] == '$' || buf[p] == 0x7F) { verb_ok = false; break; }
+                p++;
+            }
+            if (verb_ok && hash_idx != std::string::npos && bang_idx != std::string::npos && hash_idx > start_pos + 3) {
+                size_t blen = 0;
+                for (size_t k = hash_idx + 1; k < bang_idx; ++k) blen = blen * 10 + static_cast<size_t>(buf[k] - '0');
+                size_t bpos = bang_idx + 1;
+                if (bpos + blen <= n) {
+                    std::string out = "$#!";
+                    out.append(cleaned.substr(start_pos + 3, hash_idx - (start_pos + 3)));
+                    out.append("\xC2\xA4");
+                    out.append(cleaned.substr(bpos, blen));
+                    return out;
+                }
+            }
+        }
+    }
+
+    size_t pos = body_start, last_sep_end = 0;
+    bool at_cell_start = true;
+    while (pos < n) {
+        if (at_cell_start && buf[pos] == '@') {
+            size_t dp = pos + 1;
+            while (dp < n && buf[dp] >= '0' && buf[dp] <= '9') dp++;
+            if (dp > pos + 1 && dp < n && buf[dp] == '!') {
+                size_t ol = 0;
+                for (size_t k = pos + 1; k < dp; ++k) ol = ol * 10 + static_cast<size_t>(buf[k] - '0');
+                size_t pend = dp + 1 + ol;
+                if (pend <= n) { pos = pend; at_cell_start = false; continue; }
+            }
+        }
+        if (at_cell_start && pos + 1 < n && buf[pos] == '$' && buf[pos + 1] == '!') {
+            pos += 2;
+            while (pos < n) {
+                if (buf[pos] == '#' && pos + 1 < n && buf[pos + 1] == '!') { pos += 2; at_cell_start = false; break; }
+                if (row_sep_len(sp_all, pos) > 0) break;
+                pos++;
+            }
+            continue;
+        }
+        if (bookend && at_cell_start && pos + 2 < n && buf[pos] == '$' && buf[pos + 1] == '#' && buf[pos + 2] == '!') {
+            if (row_sep_len(sp_all, pos + 3) > 0) return cleaned.substr(body_start, pos - body_start);
+        }
+        if (buf[pos] == '#') { at_cell_start = true; pos++; continue; }
+        int sp = row_sep_len(sp_all, pos);
+        if (sp > 0) {
+            last_sep_end = pos + static_cast<size_t>(sp);
+            if (!bookend && pos + static_cast<size_t>(sp) < n && buf[pos + static_cast<size_t>(sp)] == '!') {
+                return cleaned.substr(start_pos, (pos + static_cast<size_t>(sp) + 1) - start_pos);
+            }
+            pos += static_cast<size_t>(sp); at_cell_start = true; continue;
+        }
+        at_cell_start = false; pos++;
+    }
+    if (bookend) return cleaned.substr(body_start, (last_sep_end > body_start ? last_sep_end : n) - body_start);
+    return cleaned.substr(start_pos, (last_sep_end > start_pos ? last_sep_end : n) - start_pos);
+}
+
+inline std::string shit_extract_sheet(std::string_view raw) { return extract_sheet(raw); }
+
 inline Stream parse_stream(std::span<const uint8_t> buf, bool strict = false, size_t max_frame_bytes = 16777216) {
     Stream st;
     size_t pos = 0;
@@ -228,18 +359,25 @@ inline Stream parse_stream(std::span<const uint8_t> buf, bool strict = false, si
                 }
             }
 
-            // 3. Normal cell
+            // 3. Normal cell (preserve raw leading directive ident/slugbang cells at depth == 0)
             if (!handled) {
                 size_t c_start = pos;
+                bool allow_raw_dir = (row.depth == 0 &&
+                    ((row.cells.empty() && buf[pos] == '$') ||
+                     (!row.cells.empty() && !row.cells[0].value.empty() && row.cells[0].value[0] == '$' && buf[pos] == '!')));
                 while (true) {
                     if (pos >= end) {
                         if (strict) throw std::runtime_error("ShitFramingError: unterminated row");
-                        row.cells.push_back(Cell{unescape_cell(buf.subspan(c_start, pos - c_start), strict), false, false});
+                        row.cells.push_back(Cell{allow_raw_dir
+                            ? std::string(reinterpret_cast<const char*>(buf.data() + c_start), pos - c_start)
+                            : unescape_cell(buf.subspan(c_start, pos - c_start), strict), false, false});
                         row_done = true;
                         break;
                     }
                     if (buf[pos] == '#') {
-                        row.cells.push_back(Cell{unescape_cell(buf.subspan(c_start, pos - c_start), strict), false, false});
+                        row.cells.push_back(Cell{allow_raw_dir
+                            ? std::string(reinterpret_cast<const char*>(buf.data() + c_start), pos - c_start)
+                            : unescape_cell(buf.subspan(c_start, pos - c_start), strict), false, false});
                         pos++;
                         int sep_t = row_sep_len(buf, pos);
                         if (sep_t > 0) {
@@ -253,7 +391,15 @@ inline Stream parse_stream(std::span<const uint8_t> buf, bool strict = false, si
                     }
                     int sep_h2 = row_sep_len(buf, pos);
                     if (sep_h2 > 0) {
-                        row.cells.push_back(Cell{unescape_cell(buf.subspan(c_start, pos - c_start), strict), false, false});
+                        std::string v = allow_raw_dir
+                            ? ("!" + unescape_cell(buf.subspan(c_start + (buf[c_start] == '!' ? 1 : 0), pos - c_start - (buf[c_start] == '!' ? 1 : 0)), strict))
+                            : unescape_cell(buf.subspan(c_start, pos - c_start), strict);
+                        if (allow_raw_dir && row.cells.empty()) {
+                            v = std::string(reinterpret_cast<const char*>(buf.data() + c_start), pos - c_start);
+                        } else if (allow_raw_dir && buf[c_start] != '!') {
+                            v = unescape_cell(buf.subspan(c_start, pos - c_start), strict);
+                        }
+                        row.cells.push_back(Cell{std::move(v), false, false});
                         row.used_rs = (sep_h2 == 1);
                         if (row.used_rs) st.used_rs = true;
                         pos += sep_h2;
@@ -603,14 +749,18 @@ inline XmlNode decode_xml(std::string_view wire, bool strict = false) {
 
     for (const auto& r : st.rows) {
         if (r.cells.empty()) continue;
-        // Parse $sym#<id>#!<name> directives
+        // Parse $sym#<id>#!<name> or $#!sym#<id>#<name> directives
         if (r.depth == 0 && r.cells[0].value == "$sym" && r.cells.size() >= 3) {
             std::string val = r.cells[2].value;
             if (!val.empty() && val[0] == '!') val.erase(0, 1);
             syms[r.cells[1].value] = std::move(val);
             continue;
         }
-        if (r.depth == 0 && !r.cells[0].value.empty() && r.cells[0].value[0] == '$') continue;
+        if (r.depth == 0 && r.cells[0].value == "$" && r.cells.size() >= 4 && r.cells[1].value == "!sym") {
+            syms[r.cells[2].value] = r.cells[3].value;
+            continue;
+        }
+        if (r.depth == 0 && !r.cells[0].value.empty() && r.cells[0].value[0] == '$' && !r.cells[0].is_addr) continue;
 
         // Implicitly close all deeper open elements
         while (!stack.empty() && stack.back().first >= r.depth) stack.pop_back();

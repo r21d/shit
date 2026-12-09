@@ -397,5 +397,73 @@
         "backups"
       ]
     }
-  ]
+  ],
+  "mutable_shebang": {
+    "directives": [
+      {
+        "id": "slug_json",
+        "op": "json",
+        "wire": "$#!ver#6.9¤$#!json#6.9¤o:¤#a#n:1¤",
+        "expected_json": "{\"a\":1}"
+      },
+      {
+        "id": "slug_xml",
+        "op": "xml",
+        "wire": "$#!ver#6.9¤$#!xml#6.9¤$#!sym#0#doc¤E#0¤",
+        "expected_xml": "<doc/>"
+      },
+      {
+        "id": "slug_wire_bytes",
+        "op": "kv",
+        "wire": "$#!ver#6.9¤$#!wire#bytes#29¤status#ok¤msg#hello·world¤",
+        "expected_pairs": [
+          [
+            "status",
+            "ok"
+          ],
+          [
+            "msg",
+            "hello world"
+          ]
+        ]
+      },
+      {
+        "id": "slug_tab",
+        "op": "tab",
+        "wire": "$#!tab#6.9¤c0#c1¤x#y¤",
+        "expected_columns": [
+          "c0",
+          "c1"
+        ],
+        "expected_rows": [
+          [
+            "x",
+            "y"
+          ]
+        ]
+      }
+    ],
+    "extract": [
+      {
+        "id": "bookend_mode_a",
+        "raw": "Sure, run this:\n```shit\n$#!¤1#local#Get-Date¤2#lua#return·40+2¤$#!¤\n```\nIgnored tail",
+        "expected": "1#local#Get-Date¤2#lua#return·40+2¤"
+      },
+      {
+        "id": "exact_byte_mode_b",
+        "raw": "noise before $#!lua#19!call#1#lua.exec#1¤ trailing prose",
+        "expected": "$#!lua¤call#1#lua.exec#1¤"
+      },
+      {
+        "id": "inline_close_sec126_and_opaque_collision",
+        "raw": "Path is $!foo#bar#! and then $#!eat#6.9¤p#$!#etc#nginx##!¤m#@12!fake¤!$#!¤¤! trailing noise $!baz#qux#!",
+        "expected": "$#!eat#6.9¤p#$!#etc#nginx##!¤m#@12!fake¤!$#!¤¤!"
+      },
+      {
+        "id": "prose_only_empty",
+        "raw": "Just a normal markdown path $!U:#Saved·Games#shit#! without any sheet.",
+        "expected": ""
+      }
+    ]
+  }
 }

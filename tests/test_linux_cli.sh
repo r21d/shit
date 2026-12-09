@@ -186,6 +186,44 @@ PY
   no_break "$loc sanitize inline" "$stage/san.out"
   no_break "$loc enc inline" "$stage/enc.pipe"
   no_break "$loc boot inline" "$stage/boot.out"
+
+  # Auto-inline $#!eat, sheet extraction, piped spool, and $#!tab parity
+  eat_wire=$(printf '$#!eat#6.9\302\2441#local#echo\302\267ax\302\244!')
+  LC_ALL=$loc "$SHIT" "$eat_wire" </dev/null > "$stage/eat.arg.out"
+  no_break "$loc auto-inline eat" "$stage/eat.arg.out"
+  python3 - "$stage/eat.arg.out" << 'PY' || bad "$loc auto-inline eat output"
+import pathlib, sys
+s = pathlib.Path(sys.argv[1]).read_bytes().decode("utf-8")
+if "$shit#codec#tab#!6.9" not in s or "1#local#0#ax" not in s:
+    raise SystemExit(repr(s))
+PY
+
+  printf '%s' "$eat_wire" | LC_ALL=$loc "$SHIT" spool > "$stage/spool.out"
+  no_break "$loc spool inline" "$stage/spool.out"
+  assert_eq "$loc spool matches auto-inline" "$stage/eat.arg.out" "$stage/spool.out"
+
+  printf 'prose $!keep#path#! then\n```shit\n$#!eat#6.9\302\2441#local#ok\302\244!\n```\nnoise\n' | LC_ALL=$loc "$SHIT" sheet > "$stage/sheet.out"
+  no_break "$loc sheet inline" "$stage/sheet.out"
+  python3 - "$stage/sheet.out" << 'PY' || bad "$loc sheet extract"
+import pathlib, sys
+b = pathlib.Path(sys.argv[1]).read_bytes()
+want = b"$#!eat#6.9\xc2\xa41#local#ok\xc2\xa4!"
+if b != want:
+    raise SystemExit((b, want))
+PY
+
+  printf '$#!tab#6.9\302\244c0#c1\302\244x#y\302\244' | LC_ALL=$loc "$SHIT" tab > "$stage/slugtab.out"
+  no_break "$loc slug tab inline" "$stage/slugtab.out"
+
+  hdr_wire=$(printf 'id#target#rc#out\302\2441#local#echo\302\267kept\302\244')
+  printf '%s' "$hdr_wire" | LC_ALL=$loc "$SHIT" eat > "$stage/hdrguard.out"
+  no_break "$loc eat header guard" "$stage/hdrguard.out"
+  python3 - "$stage/hdrguard.out" << 'PY' || bad "$loc eat header guard"
+import pathlib, sys
+s = pathlib.Path(sys.argv[1]).read_bytes().decode("utf-8")
+if "unknown_target:target" in s or "1#local#0#kept" not in s:
+    raise SystemExit(repr(s))
+PY
 }
 
 one_locale C.UTF-8

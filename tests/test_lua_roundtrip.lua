@@ -46,4 +46,22 @@ check(M.run_wire("call#5#nope#x" .. R):find("^err#5#verb#"), "verb err")
 -- ffi / pure parity of row counting
 local sample = "a#b" .. R .. "c#d\30e#f" .. R
 check(M.count_rows(sample) == 3, "count_rows")
+
+-- mutable $#! header parity & extract_sheet
+local slug_json = "$#!ver#6.9" .. R .. "$#!json#6.9" .. R .. "o:" .. R .. "#a#n:1" .. R
+local sj = M.shit_to_table(slug_json)
+check(type(sj) == "table" and sj.a == 1, "slug json decode")
+
+local noisy = "Path $!foo#bar#! then $#!eat#6.9" .. R .. "p#$!#etc#nginx##!" .. R .. "m#@12!fake" .. R .. "!$#!" .. R .. R .. "! trailing"
+local want_ex = "$#!eat#6.9" .. R .. "p#$!#etc#nginx##!" .. R .. "m#@12!fake" .. R .. "!$#!" .. R .. R .. "!"
+check(M.extract_sheet(noisy) == want_ex, "extract_sheet Sec12.6 + @N! collision-free")
+check(M.extract_sheet("```shit\n$#!" .. R .. "x#1" .. R .. "$#!" .. R .. "\n```") == "x#1" .. R, "extract_sheet bookend")
+
+-- lua interop batch & $#!lua rows + _G.shit
+check(_G.shit == M, "_G.shit exposed")
+local b_out = M.run_wire("$#!eat#6.9" .. R .. "7#lua#return 40+2" .. R .. "!")
+check(b_out == "ok#7#42" .. R, "batch row lua: " .. tostring(b_out))
+local s_out = M.run_wire("$#!lua" .. R .. "return 21*2" .. R .. "!")
+check(s_out == "ok#lua#42" .. R, "slug lua row: " .. tostring(s_out))
+
 print(M.has_ffi and "ok (luajit ffi)" or "ok (pure lua)")

@@ -282,26 +282,75 @@ function Invoke-ParseRegion {
         }
 
         $isDir = $false
-        if ($leading -eq 0 -and $rawCells.Count -ge 2 -and -not $rawCells[0].IsOpaque -and $rawCells[0].Length -gt 0 -and $Buf[$rawCells[0].Offset] -eq 0x24) {
+        $isAddrRow0 = ($rawCells.Count -gt 0 -and $rawCells[0].PSObject.Properties['IsAddr'] -and $rawCells[0].IsAddr)
+        if ($leading -eq 0 -and $rawCells.Count -ge 2 -and -not $rawCells[0].IsOpaque -and -not $isAddrRow0 -and $rawCells[0].Length -gt 0 -and $Buf[$rawCells[0].Offset] -eq 0x24) {
             for ($i = 1; $i -lt $rawCells.Count; $i++) { if (-not $rawCells[$i].IsOpaque -and $rawCells[$i].Length -gt 0 -and $Buf[$rawCells[$i].Offset] -eq 0x21) { $isDir = $true; break } }
         }
         if ($isDir) {
-            $root = '$' + (ConvertFrom-DirectiveIdent -Bytes (Get-ByteSlice -Buffer $Buf -Offset ($rawCells[0].Offset + 1) -Length ($rawCells[0].Length - 1)) -Strict $Strict)
-            $ctx = [System.Collections.Generic.List[string]]::new(); $bIdx = -1
-            for ($i = 1; $i -lt $rawCells.Count; $i++) {
-                $rc = $rawCells[$i]
-                if (-not $rc.IsOpaque -and $rc.Length -gt 0 -and $Buf[$rc.Offset] -eq 0x21) { $bIdx = $i; break }
-                if ($rc.IsOpaque) { throw 'ShitDecodeError: opaque cell in directive context' }
-                $ctx.Add((ConvertFrom-DirectiveIdent -Bytes (Get-ByteSlice -Buffer $Buf -Offset $rc.Offset -Length $rc.Length) -Strict $Strict))
-            }
-            $vals = [System.Collections.Generic.List[string]]::new(); $vToks = [System.Collections.Generic.List[object]]::new()
-            $v0 = ConvertFrom-ShitCellBytes -Raw (Get-ByteSlice -Buffer $Buf -Offset ($rawCells[$bIdx].Offset + 1) -Length ($rawCells[$bIdx].Length - 1)) -Strict $Strict
-            $vals.Add($v0); $vToks.Add([pscustomobject]@{ Value = $v0; IsOpaque = $false; RawBytes = $null })
-            for ($i = $bIdx + 1; $i -lt $rawCells.Count; $i++) {
-                $rc = $rawCells[$i]; $sl = Get-ByteSlice -Buffer $Buf -Offset $rc.Offset -Length $rc.Length
-                if ($rc.IsOpaque) { $sv = $script:StrictUtf8.GetString($sl); $vals.Add($sv); $vToks.Add([pscustomobject]@{ Value = $sv; IsOpaque = $true; RawBytes = $sl }) }
-                elseif ($rc.PSObject.Properties['IsAddr'] -and $rc.IsAddr) { $sv = $script:StrictUtf8.GetString($sl); $vals.Add($sv); $vToks.Add([pscustomobject]@{ Value = $sv; IsOpaque = $false; RawBytes = $null }) }
-                else { $sv = ConvertFrom-ShitCellBytes -Raw $sl -Strict $Strict; $vals.Add($sv); $vToks.Add([pscustomobject]@{ Value = $sv; IsOpaque = $false; RawBytes = $null }) }
+            $ctx = [System.Collections.Generic.List[string]]::new()
+            $vals = [System.Collections.Generic.List[string]]::new()
+            $vToks = [System.Collections.Generic.List[object]]::new()
+            $isSlugbang = ($rawCells[0].Length -eq 1 -and -not $rawCells[1].IsOpaque -and $rawCells[1].Length -gt 0 -and $Buf[$rawCells[1].Offset] -eq 0x21)
+            if ($isSlugbang) {
+                $verbBytes = Get-ByteSlice -Buffer $Buf -Offset ($rawCells[1].Offset + 1) -Length ($rawCells[1].Length - 1)
+                $vStartIdx = 2
+                if ($verbBytes.Length -eq 0) {
+                    $root = '$#!'
+                } else {
+                    $verb = ConvertFrom-DirectiveIdent -Bytes $verbBytes -Strict $Strict
+                    if ($verb -eq 'sym') {
+                        $root = '$sym'
+                        if ($rawCells.Count -ge 4) {
+                            if ($rawCells[2].IsOpaque) { throw 'ShitDecodeError: opaque cell in directive context' }
+                            $ctx.Add((ConvertFrom-DirectiveIdent -Bytes (Get-ByteSlice -Buffer $Buf -Offset $rawCells[2].Offset -Length $rawCells[2].Length) -Strict $Strict))
+                            $vStartIdx = 3
+                        }
+                    } elseif ($verb -in @('tab', 'json', 'xml', 'kv', 'storm', 'raw')) {
+                        $root = '$shit'
+                        $ctx.Add('codec'); $ctx.Add($verb)
+                    } elseif ($verb -in @('ver', 'boot', 'name', 'req')) {
+                        $root = '$shit'
+                        $ctx.Add($verb)
+                    } elseif ($verb -in @('codec', 'wire', 'chk', 'delim', 'rule', 'ai')) {
+                        $root = '$shit'
+                        $ctx.Add($verb)
+                        if ($rawCells.Count -ge 4) {
+                            if ($rawCells[2].IsOpaque) { throw 'ShitDecodeError: opaque cell in directive context' }
+                            $ctx.Add((ConvertFrom-DirectiveIdent -Bytes (Get-ByteSlice -Buffer $Buf -Offset $rawCells[2].Offset -Length $rawCells[2].Length) -Strict $Strict))
+                            $vStartIdx = 3
+                        }
+                    } else {
+                        $root = '$#!'
+                        $ctx.Add($verb)
+                    }
+                }
+                if ($vStartIdx -ge $rawCells.Count) {
+                    $vals.Add(''); $vToks.Add([pscustomobject]@{ Value = ''; IsOpaque = $false; RawBytes = $null })
+                } else {
+                    for ($i = $vStartIdx; $i -lt $rawCells.Count; $i++) {
+                        $rc = $rawCells[$i]; $sl = Get-ByteSlice -Buffer $Buf -Offset $rc.Offset -Length $rc.Length
+                        if ($rc.IsOpaque) { $sv = $script:StrictUtf8.GetString($sl); $vals.Add($sv); $vToks.Add([pscustomobject]@{ Value = $sv; IsOpaque = $true; RawBytes = $sl }) }
+                        elseif ($rc.PSObject.Properties['IsAddr'] -and $rc.IsAddr) { $sv = $script:StrictUtf8.GetString($sl); $vals.Add($sv); $vToks.Add([pscustomobject]@{ Value = $sv; IsOpaque = $false; RawBytes = $null }) }
+                        else { $sv = ConvertFrom-ShitCellBytes -Raw $sl -Strict $Strict; $vals.Add($sv); $vToks.Add([pscustomobject]@{ Value = $sv; IsOpaque = $false; RawBytes = $null }) }
+                    }
+                }
+            } else {
+                $root = '$' + (ConvertFrom-DirectiveIdent -Bytes (Get-ByteSlice -Buffer $Buf -Offset ($rawCells[0].Offset + 1) -Length ($rawCells[0].Length - 1)) -Strict $Strict)
+                $bIdx = -1
+                for ($i = 1; $i -lt $rawCells.Count; $i++) {
+                    $rc = $rawCells[$i]
+                    if (-not $rc.IsOpaque -and $rc.Length -gt 0 -and $Buf[$rc.Offset] -eq 0x21) { $bIdx = $i; break }
+                    if ($rc.IsOpaque) { throw 'ShitDecodeError: opaque cell in directive context' }
+                    $ctx.Add((ConvertFrom-DirectiveIdent -Bytes (Get-ByteSlice -Buffer $Buf -Offset $rc.Offset -Length $rc.Length) -Strict $Strict))
+                }
+                $v0 = ConvertFrom-ShitCellBytes -Raw (Get-ByteSlice -Buffer $Buf -Offset ($rawCells[$bIdx].Offset + 1) -Length ($rawCells[$bIdx].Length - 1)) -Strict $Strict
+                $vals.Add($v0); $vToks.Add([pscustomobject]@{ Value = $v0; IsOpaque = $false; RawBytes = $null })
+                for ($i = $bIdx + 1; $i -lt $rawCells.Count; $i++) {
+                    $rc = $rawCells[$i]; $sl = Get-ByteSlice -Buffer $Buf -Offset $rc.Offset -Length $rc.Length
+                    if ($rc.IsOpaque) { $sv = $script:StrictUtf8.GetString($sl); $vals.Add($sv); $vToks.Add([pscustomobject]@{ Value = $sv; IsOpaque = $true; RawBytes = $sl }) }
+                    elseif ($rc.PSObject.Properties['IsAddr'] -and $rc.IsAddr) { $sv = $script:StrictUtf8.GetString($sl); $vals.Add($sv); $vToks.Add([pscustomobject]@{ Value = $sv; IsOpaque = $false; RawBytes = $null }) }
+                    else { $sv = ConvertFrom-ShitCellBytes -Raw $sl -Strict $Strict; $vals.Add($sv); $vToks.Add([pscustomobject]@{ Value = $sv; IsOpaque = $false; RawBytes = $null }) }
+                }
             }
             $State.Directives.Add([pscustomobject]@{ Root = $root; Context = $ctx; Values = $vals; RawValues = $vToks; UsedRs = $rowUsedRs })
             if ($root -eq '$shit') {
@@ -790,37 +839,160 @@ function Repair-CellsAndOpaqueInternal {
     return $sb.ToString()
 }
 
+function Read-ShitSheet {
+    <#
+    .SYNOPSIS
+      Extracts an inline SHIT sheet ($#!... or $shit#...) from noisy prose or terminal captures.
+      Collision-free against Section 12.6 ($!...#!) address spans and skips inside @<BYTES>! payloads.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$RawText)
+    if ([string]::IsNullOrEmpty($RawText)) { return '' }
+    $sb = [System.Text.StringBuilder]::new($RawText.Length)
+    foreach ($ln in ($RawText -split "\r?\n")) {
+        if (-not $ln.TrimStart().StartsWith('```')) { [void]$sb.Append($ln) }
+    }
+    $buf = ConvertTo-CleanShitBytes -Text ($sb.ToString())
+    $len = $buf.Length
+    if ($len -lt 3) { return '' }
+
+    $startPos = -1
+    $isSlug = $false
+    $i = 0
+    while ($i -lt $len) {
+        if ($buf[$i] -eq 0x24) {
+            if (($i + 2) -lt $len -and $buf[$i + 1] -eq 0x23 -and $buf[$i + 2] -eq 0x21) {
+                $startPos = $i; $isSlug = $true; break
+            }
+            if (($i + 5) -lt $len -and $buf[$i + 1] -eq 0x73 -and $buf[$i + 2] -eq 0x68 -and $buf[$i + 3] -eq 0x69 -and $buf[$i + 4] -eq 0x74 -and $buf[$i + 5] -eq 0x23) {
+                $startPos = $i; $isSlug = $false; break
+            }
+            if (($i + 1) -lt $len -and $buf[$i + 1] -eq 0x21) {
+                # Skip outside Sec 12.6 $!...#! span without jumping past prose
+                $j = $i + 2
+                while ($j -lt $len) {
+                    if ($buf[$j] -eq 0x23 -and ($j + 1) -lt $len -and $buf[$j + 1] -eq 0x21) { $j += 2; break }
+                    $sp = Get-RowSepLenAt -Buf $buf -Pos $j -End $len
+                    if ($sp -gt 0) { $j += $sp; break }
+                    if ($buf[$j] -eq 0x20 -or $buf[$j] -eq 0x09) { break }
+                    $j++
+                }
+                $i = $j; continue
+            }
+        }
+        $i++
+    }
+    if ($startPos -lt 0) { return '' }
+
+    # Check Mode A: Bookend $#!+0xA4 ... $#!+0xA4 or $#!<RS> ... $#!<RS> (0x1E)
+    $bookendMode = $false
+    $bodyStart = $startPos
+    if ($isSlug) {
+        $bsep = Get-RowSepLenAt -Buf $buf -Pos ($startPos + 3) -End $len
+        if ($bsep -gt 0) {
+            $bookendMode = $true
+            $bodyStart = $startPos + 3 + $bsep
+        } else {
+            # Check Mode B: Exact-byte $#!VERB#<BYTES>!<N_BYTES>
+            $p = $startPos + 3
+            $hashIdx = -1
+            $bangIdx = -1
+            $verbOk = $true
+            while ($p -lt $len) {
+                $sp = Get-RowSepLenAt -Buf $buf -Pos $p -End $len
+                if ($sp -gt 0) { break }
+                if ($buf[$p] -eq 0x23 -and $hashIdx -lt 0) {
+                    $hashIdx = $p
+                    $dp = $p + 1
+                    while ($dp -lt $len -and $buf[$dp] -ge 0x30 -and $buf[$dp] -le 0x39) { $dp++ }
+                    if ($dp -gt ($p + 1) -and $dp -lt $len -and $buf[$dp] -eq 0x21) {
+                        $bangIdx = $dp; break
+                    }
+                    break
+                }
+                if ($buf[$p] -le 0x20 -or $buf[$p] -eq 0x21 -or $buf[$p] -eq 0x24 -or $buf[$p] -eq 0x7F) { $verbOk = $false; break }
+                $p++
+            }
+            if ($verbOk -and $hashIdx -gt ($startPos + 3) -and $bangIdx -gt ($hashIdx + 1)) {
+                $vStr = $script:StrictUtf8.GetString($buf, $startPos + 3, $hashIdx - ($startPos + 3))
+                $bLen = [int]::Parse([System.Text.Encoding]::ASCII.GetString($buf, $hashIdx + 1, $bangIdx - $hashIdx - 1), [System.Globalization.CultureInfo]::InvariantCulture)
+                $bPos = $bangIdx + 1
+                if (($bPos + $bLen) -le $len) {
+                    $body = $script:StrictUtf8.GetString($buf, $bPos, $bLen)
+                    return ('$#!' + $vStr + $script:RowSepStr + $body)
+                }
+            }
+        }
+    }
+
+    $pos = $bodyStart
+    $atCellStart = $true
+    $lastSepEnd = 0
+    while ($pos -lt $len) {
+        if ($atCellStart -and $buf[$pos] -eq 0x40) {
+            $dp = $pos + 1
+            while ($dp -lt $len -and $buf[$dp] -ge 0x30 -and $buf[$dp] -le 0x39) { $dp++ }
+            if ($dp -gt ($pos + 1) -and $dp -lt $len -and $buf[$dp] -eq 0x21) {
+                $opLen = [int]::Parse([System.Text.Encoding]::ASCII.GetString($buf, $pos + 1, $dp - $pos - 1), [System.Globalization.CultureInfo]::InvariantCulture)
+                $pEnd = $dp + 1 + $opLen
+                if ($pEnd -le $len) { $pos = $pEnd; $atCellStart = $false; continue }
+            }
+        }
+        if ($atCellStart -and ($pos + 1) -lt $len -and $buf[$pos] -eq 0x24 -and $buf[$pos + 1] -eq 0x21) {
+            $pos += 2
+            while ($pos -lt $len) {
+                if ($buf[$pos] -eq 0x23 -and ($pos + 1) -lt $len -and $buf[$pos + 1] -eq 0x21) {
+                    $pos += 2; $atCellStart = $false; break
+                }
+                if ((Get-RowSepLenAt -Buf $buf -Pos $pos -End $len) -gt 0) { break }
+                $pos++
+            }
+            continue
+        }
+        if ($bookendMode -and $atCellStart -and ($pos + 2) -lt $len -and $buf[$pos] -eq 0x24 -and $buf[$pos + 1] -eq 0x23 -and $buf[$pos + 2] -eq 0x21) {
+            $cs = Get-RowSepLenAt -Buf $buf -Pos ($pos + 3) -End $len
+            if ($cs -gt 0) {
+                return $script:StrictUtf8.GetString($buf, $bodyStart, $pos - $bodyStart)
+            }
+        }
+        if ($buf[$pos] -eq 0x23) { $atCellStart = $true; $pos++; continue }
+        $sp = Get-RowSepLenAt -Buf $buf -Pos $pos -End $len
+        if ($sp -gt 0) {
+            $lastSepEnd = $pos + $sp
+            if (-not $bookendMode -and ($pos + $sp) -lt $len -and $buf[$pos + $sp] -eq 0x21) {
+                return $script:StrictUtf8.GetString($buf, $startPos, ($pos + $sp + 1) - $startPos)
+            }
+            $pos += $sp; $atCellStart = $true; continue
+        }
+        $atCellStart = $false
+        $pos++
+    }
+    if ($bookendMode) {
+        if ($lastSepEnd -gt $bodyStart) { return $script:StrictUtf8.GetString($buf, $bodyStart, $lastSepEnd - $bodyStart) }
+        return $script:StrictUtf8.GetString($buf, $bodyStart, $len - $bodyStart)
+    }
+    if ($lastSepEnd -gt $startPos) { return $script:StrictUtf8.GetString($buf, $startPos, $lastSepEnd - $startPos) }
+    return $script:StrictUtf8.GetString($buf, $startPos, $len - $startPos)
+}
+
 function Repair-ShitBoundary {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$RawText)
-    $sb = [System.Text.StringBuilder]::new()
-    foreach ($ln in ($RawText -split "\r?\n")) { if (-not $ln.TrimStart().StartsWith('```')) { [void]$sb.Append($ln) } }
-    $cl = $sb.ToString(); $st = $cl.IndexOf('$shit#', [System.StringComparison]::Ordinal)
-    if ($st -ge 0) {
-        $s = $cl.Substring($st); $i = 0; $atB = $true; $ex = $s
-        while ($i -lt $s.Length) {
-            $ch = $s[$i]
-            if ($atB -and $ch -eq '@') {
-                $j = $i + 1; while ($j -lt $s.Length -and $s[$j] -ge '0' -and $s[$j] -le '9') { $j++ }
-                if ($j -gt ($i + 1) -and $j -lt $s.Length -and $s[$j] -eq '!') {
-                    $i = Find-OpaqueEndInternal -Text $s -BangIdx $j -DeclaredBytes ([int]::Parse($s.Substring($i + 1, $j - $i - 1), [System.Globalization.CultureInfo]::InvariantCulture))
-                    $atB = $false; continue
-                }
-            }
-            if ($ch -eq $script:RowSepChar -or $ch -eq $script:RowSepRsChar) { if (($i + 1) -lt $s.Length -and $s[$i + 1] -eq '!') { $ex = $s.Substring(0, $i + 2); break }; $atB = $true }
-            elseif ($ch -eq '#') { $atB = $true } else { $atB = $false }
-            $i++
-        }
-        $cl = $ex
+    $cl = Read-ShitSheet -RawText $RawText
+    if ([string]::IsNullOrEmpty($cl)) {
+        $sb = [System.Text.StringBuilder]::new()
+        foreach ($ln in ($RawText -split "\r?\n")) { if (-not $ln.TrimStart().StartsWith('```')) { [void]$sb.Append($ln) } }
+        $cl = $sb.ToString()
     }
     $hc = $cl.EndsWith($script:RowSepStr + '!', [System.StringComparison]::Ordinal) -or $cl.EndsWith($script:RowSepRsStr + '!', [System.StringComparison]::Ordinal)
     $core = if ($hc) { $cl.Substring(0, $cl.Length - 1) } else { $cl }
-    $m = ([regex]::new('\$shit#wire#bytes#![0-9]+(?:\u00a4|\x1e)')).Match($core)
+    $m = ([regex]::new('\$(?:shit#wire#bytes#!|#!wire#bytes#)([0-9]+)(\u00a4|\x1e)')).Match($core)
     $reb = if ($m.Success) {
         $pre = Repair-CellsAndOpaqueInternal -Segment $core.Substring(0, $m.Index)
-        $sc = $core[$m.Index + $m.Length - 1]
+        $sc = $m.Groups[2].Value
         $bod = Repair-CellsAndOpaqueInternal -Segment $core.Substring($m.Index + $m.Length)
-        '{0}$shit#wire#bytes#!{1}{2}{3}' -f $pre, $script:StrictUtf8.GetByteCount($bod), $sc, $bod
+        $hdr = if ($m.Value.StartsWith('$#!')) { '$#!wire#bytes#' } else { '$shit#wire#bytes#!' }
+        '{0}{1}{2}{3}{4}' -f $pre, $hdr, $script:StrictUtf8.GetByteCount($bod), $sc, $bod
     } else { Repair-CellsAndOpaqueInternal -Segment $core }
     if ($hc) { return ($reb + '!') }; return $reb
 }
@@ -854,5 +1026,5 @@ Export-ModuleMember -Function @(
     'ConvertTo-ShitFramedStream', 'ConvertTo-ShitKv', 'ConvertFrom-ShitKv',
     'ConvertTo-ShitTab', 'ConvertFrom-ShitTab', 'ConvertTo-ShitJson',
     'ConvertFrom-ShitJson', 'ConvertTo-ShitXml', 'ConvertFrom-ShitXml',
-    'Repair-ShitBoundary', 'ConvertTo-ShitTabObjects'
+    'Read-ShitSheet', 'Repair-ShitBoundary', 'ConvertTo-ShitTabObjects'
 )
