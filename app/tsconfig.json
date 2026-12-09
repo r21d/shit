@@ -16,7 +16,8 @@
     "moduleResolution": "bundler",
     "useDefineForClassFields": false,
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
-    "types": ["node"]
+    "rootDir": "..",
+    "types": ["node", "vite/client"]
   },
   "angularCompilerOptions": {
     "enableI18nLegacyMessageIdFormat": false,
@@ -26,7 +27,7 @@
   },
   "include": [
     "src/**/*.ts",
-    "codecs/ts/**/*.ts",
+    "../codecs/ts/**/*.ts",
     "server.ts",
     "vite.config.ts"
   ]

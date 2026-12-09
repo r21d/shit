@@ -18,7 +18,7 @@ import {
   type DataRow,
   type DirectiveRow,
   type TreeNode,
-} from '../../../codecs/ts/shitCodec';
+} from '../../../../codecs/ts/shitCodec';
 import {
   AIMCP_CONTRACTS,
   validateCapabilityFrame,

@@ -19,10 +19,12 @@ import {
   shitToXml,
   utf8ByteLength,
   xmlToShit,
-} from './codecs/ts/shitCodec';
+} from '../codecs/ts/shitCodec';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+// Spec, conformance and codec files live at the repository root, one level above app/.
+const REPO_ROOT = path.resolve(__dirname, '..');
 
 const PORT = Number(process.env.PORT) || 3000;
 const APP_BASE = '/d/';
@@ -30,7 +32,7 @@ const APP_BASE_NO_SLASH = '/d';
 const IS_PROD = process.env.NODE_ENV === 'production';
 
 function readRepoFile(relPath: string): string {
-  return fs.readFileSync(path.join(__dirname, relPath), 'utf8');
+  return fs.readFileSync(path.join(REPO_ROOT, relPath), 'utf8');
 }
 
 function sha256Hex(text: string): string {
