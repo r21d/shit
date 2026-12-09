@@ -26,7 +26,7 @@ const __dirname = path.dirname(__filename);
 // Spec, conformance and codec files live at the repository root, one level above app/.
 const REPO_ROOT = path.resolve(__dirname, '..');
 
-const PORT = Number(process.env.PORT) || 3000;
+const PORT = Number(process.env.PORT) || 3472;
 const APP_BASE = '/d/';
 const APP_BASE_NO_SLASH = '/d';
 const IS_PROD = process.env.NODE_ENV === 'production';
@@ -121,6 +121,30 @@ async function startServer(): Promise<void> {
     { route: '/AGENTS.md', file: 'AGENTS.md', contentType: 'text/markdown; charset=utf-8' },
     { route: '/NOTICE', file: 'NOTICE', contentType: 'text/plain; charset=utf-8' },
   ];
+
+  // Root site (the static shit.r21d.com page at the repo root) is served at '/', next to the
+  // Angular param monitor at APP_BASE. Only these listed files are exposed from the repo root.
+  const rootSiteFiles: Array<{ route: string; file: string; contentType: string }> = [
+    { route: '/', file: 'index.html', contentType: 'text/html; charset=utf-8' },
+    { route: '/index.html', file: 'index.html', contentType: 'text/html; charset=utf-8' },
+    { route: '/README.txt', file: 'README.txt', contentType: 'text/plain; charset=utf-8' },
+    { route: '/TRADEMARKS.txt', file: 'TRADEMARKS.txt', contentType: 'text/plain; charset=utf-8' },
+    { route: '/LICENSE', file: 'LICENSE', contentType: 'text/plain; charset=utf-8' },
+    { route: '/robots.txt', file: 'robots.txt', contentType: 'text/plain; charset=utf-8' },
+    { route: '/sitemap.xml', file: 'sitemap.xml', contentType: 'application/xml; charset=utf-8' },
+    { route: '/install.sh', file: 'install.sh', contentType: 'text/plain; charset=utf-8' },
+    { route: '/install.ps1', file: 'install.ps1', contentType: 'text/plain; charset=utf-8' },
+  ];
+  for (const f of rootSiteFiles) {
+    app.get(f.route, (_req, res) => {
+      try {
+        res.setHeader('Content-Type', f.contentType);
+        res.send(readRepoFile(f.file));
+      } catch {
+        res.status(404).send('Not found');
+      }
+    });
+  }
 
   for (const spec of specFiles) {
     app.get(spec.route, (_req, res) => {
@@ -602,6 +626,8 @@ async function startServer(): Promise<void> {
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`AX Looking Glass listening on http://0.0.0.0:${PORT}`);
+    console.log(`  root site      http://localhost:${PORT}/`);
+    console.log(`  param monitor  http://localhost:${PORT}${APP_BASE}`);
   });
 }
 
