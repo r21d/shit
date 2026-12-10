@@ -302,7 +302,7 @@ async function startServer(): Promise<void> {
         .join('');
       const wire =
         `$shit#ver#!6.9\u00a4$shit#codec#storm#!6.9\u00a4` +
-        `manifest#U2AX·Looking·Glass#ws://127.0.0.1:24102\u00a4` +
+        `manifest#U2AX·Looking·Glass#ws://${HOST}:${RADIO_PORT}\u00a4` +
         `${capRows}` +
         `ep#scopes#/api/ax/scopes\u00a4ep#table#/api/ax/table\u00a4ep#scour#/api/ax/table/scour\u00a4ep#spool#/api/ax/spool\u00a4ep#visuals#/api/ax/visuals\u00a4ep#dispatch#/api/ax/dispatch\u00a4ep#validate#/api/ax/validate\u00a4ep#sanitize#/api/ax/sanitize\u00a4ep#conformance#/api/ax/conformance\u00a4!`;
       res.setHeader('Content-Type', 'application/vnd.r21d.shit; charset=utf-8');
