@@ -29,6 +29,7 @@
     "src/**/*.ts",
     "../codecs/ts/**/*.ts",
     "server.ts",
+    "mcp.ts",
     "vite.config.ts"
   ]
 }

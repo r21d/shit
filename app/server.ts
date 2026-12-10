@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { WebSocketServer, WebSocket } from 'ws';
 import { AIMCP_CONTRACTS, type CapabilityId } from './src/app/o/aimcp.contracts';
+import { createMcpHandlers, type McpTool } from './mcp';
 import { AgentScopeRegistry, KNOWN_P_DOMAINS } from './src/app/o/agent-scope';
 import { HeadlessTableRouter } from './src/app/o/headless-table-router';
 import { O_CONTRACT } from './src/app/o/O';
@@ -169,7 +170,7 @@ async function startServer(): Promise<void> {
     const table = headlessTableRouter.dispatchVerb(wire, origin);
     if (table.handled) { radioRecord(origin, wire); flushSpoolToDisk(); return table.tableWire; }
     const e = radioRecord(origin, wire);
-    return `endo_tx#${e.seq}#${packShitCell(origin)}#ok#verb=${packShitCell(verb || 'empty')}#peers=${radioClients.size - 1}¤`;
+    return `endo_tx#${e.seq}#${packShitCell(origin)}#ok#verb=${packShitCell(verb || 'empty')}#peers=${radioClients.size - (origin.startsWith('radio:') ? 1 : 0)}¤`;
   };
 
   const radio = new WebSocketServer({ host: '127.0.0.1', port: RADIO_PORT });
@@ -694,6 +695,175 @@ async function startServer(): Promise<void> {
     }
   });
 
+  // MCP endpoint: the same validator, codec, dispatchers and radio as /api/ax/*, as MCP tools.
+  // Every tool call is logged to the radio and relayed, so /d/ shows agent activity live.
+  const realVerbs = (['agent_orchestrator', 'table_router'] as const).flatMap((c) => AIMCP_CONTRACTS[c].inboundVerbs);
+  const str = (v: unknown, name: string): string => {
+    if (typeof v !== 'string' || v.length === 0) throw new Error(`Missing string argument '${name}'`);
+    return v;
+  };
+  const loadConformance = () =>
+    runConformanceSuite(
+      JSON.parse(readRepoFile('conformance/vectors.json')) as Record<string, unknown>,
+      JSON.parse(readRepoFile('conformance/storm_vectors.json')) as { vectors?: Array<Record<string, unknown>> }
+    );
+  const mcpTools: McpTool[] = [
+    {
+      name: 'shit_validate',
+      title: 'Validate SHIT wire',
+      description: 'Parse and validate a SHIT v6.9 ($#!¤) payload. Returns rows, directives, byte counts, sha256 and errors. Optional capability checks the verb against that module contract.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          wire: { type: 'string', description: 'SHIT payload, e.g. "$#!t#6.9¤hello#world¤!"' },
+          strict: { type: 'boolean', default: true },
+          capability: { type: 'string', enum: Object.keys(AIMCP_CONTRACTS) },
+        },
+        required: ['wire'],
+      },
+      annotations: { readOnlyHint: true },
+      run: (a) => {
+        const wire = str(a.wire, 'wire');
+        const capabilityId = typeof a.capability === 'string' ? (a.capability as CapabilityId) : null;
+        if (capabilityId && !(capabilityId in AIMCP_CONTRACTS)) throw new Error(`Unknown capability '${capabilityId}'`);
+        return { sha256: sha256Hex(wire), ...validateProtocolPayload(wire, { strict: a.strict !== false, capabilityId }) };
+      },
+    },
+    {
+      name: 'shit_sanitize',
+      title: 'Sanitize model output to SHIT',
+      description: 'Strip prose, code fences and stray text around a SHIT sheet (boundary cleanup), returning the clean wire and its validation.',
+      inputSchema: { type: 'object', properties: { raw: { type: 'string' } }, required: ['raw'] },
+      annotations: { readOnlyHint: true },
+      run: (a) => {
+        const raw = str(a.raw, 'raw');
+        const report = runBoundaryCleanup(raw);
+        return { inputSha256: sha256Hex(raw), outputSha256: sha256Hex(report.sanitizedWire), ...report };
+      },
+    },
+    {
+      name: 'shit_transform',
+      title: 'Convert JSON/XML <-> SHIT',
+      description: 'Convert between JSON or XML and SHIT, reporting the byte delta.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          mode: { type: 'string', enum: ['json->shit', 'shit->json', 'xml->shit', 'shit->xml'] },
+          payload: { type: 'string' },
+        },
+        required: ['mode', 'payload'],
+      },
+      annotations: { readOnlyHint: true },
+      run: (a) => {
+        const mode = str(a.mode, 'mode');
+        const payload = str(a.payload, 'payload');
+        let output: string;
+        if (mode === 'json->shit') output = jsonStrToShit(payload, true, false);
+        else if (mode === 'shit->json') output = JSON.stringify(JSON.parse(shitToJsonStr(payload, true)), null, 2);
+        else if (mode === 'xml->shit') output = xmlToShit(payload, true, false);
+        else if (mode === 'shit->xml') output = shitToXml(payload, true);
+        else throw new Error(`Unsupported transform mode: ${mode}`);
+        const sourceBytes = utf8ByteLength(payload);
+        const outputBytes = utf8ByteLength(output);
+        return { mode, sourceBytes, outputBytes, deltaPercent: sourceBytes ? Number((((outputBytes - sourceBytes) / sourceBytes) * 100).toFixed(1)) : 0, output };
+      },
+    },
+    {
+      name: 'shit_conformance',
+      title: 'Run conformance suite',
+      description: 'Run the SHIT v6.9 conformance vectors against the TypeScript codec. Set failuresOnly to get just the failing cases.',
+      inputSchema: { type: 'object', properties: { failuresOnly: { type: 'boolean', default: true } } },
+      annotations: { readOnlyHint: true },
+      run: (a) => {
+        const suite = loadConformance();
+        return a.failuresOnly === false ? suite : { ...suite, results: suite.results.filter((r) => !r.passed) };
+      },
+    },
+    {
+      name: 'ax_dispatch',
+      title: 'Dispatch AX control frame',
+      description:
+        `Apply an agent-scope or table control frame to the live server state (persisted to the spool, relayed to /d/). Verbs: ${realVerbs.join(', ')}. ` +
+        'Examples: "agent_throttle#CATI#25¤", "param_grid#AMY#throttle=50¤", "table_select#ops_grid¤", "ticket_ack#T-01¤".',
+      inputSchema: {
+        type: 'object',
+        properties: { frame: { type: 'string' }, sessionId: { type: 'string', default: 'mcp-agent' } },
+        required: ['frame'],
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+      run: (a) => {
+        const frame = str(a.frame, 'frame');
+        const sessionId = typeof a.sessionId === 'string' && a.sessionId ? a.sessionId : 'mcp-agent';
+        const scope = agentScopeRegistry.dispatchFrame(frame, sessionId);
+        const outcome = scope.handled
+          ? { capability: 'agent_orchestrator', valid: scope.valid, ack: scope.ackFrame }
+          : (() => {
+              const t = headlessTableRouter.dispatchVerb(frame, sessionId);
+              if (!t.handled) throw new Error(`Unsupported verb. Use one of: ${realVerbs.join(', ')}`);
+              return { capability: 'table_router', valid: t.valid, ack: t.tableWire };
+            })();
+        radioRecord(`mcp:${sessionId}`, frame);
+        radioBroadcast(frame);
+        flushSpoolToDisk();
+        return { ...outcome, liveParamGrid: agentScopeRegistry.listGrid(), tableMeta: headlessTableRouter.getTableMeta() };
+      },
+    },
+    {
+      name: 'ax_radio_send',
+      title: 'Send on the ENDO/EXO radio',
+      description:
+        'Send a frame on the radio bus as an MCP peer: it is relayed to connected consoles and answered like any radio frame. ' +
+        'exo_since#<seq>#<max>¤ lists logged frames as beacon rows; exo_pull#<seq>¤ returns one frame; any other frame is logged and acked with its seq.',
+      inputSchema: { type: 'object', properties: { frame: { type: 'string' } }, required: ['frame'] },
+      annotations: { readOnlyHint: false, destructiveHint: false },
+      run: (a) => {
+        const wire = str(a.frame, 'frame');
+        const report = validateProtocolPayload(wire, { strict: false });
+        if (!report.valid) throw new Error(`Invalid frame: ${report.errors.join('; ')}`);
+        if (!/^exo_(since|pull)#/.test(wire)) radioBroadcast(wire);
+        return { reply: radioAnswer(wire, 'mcp:radio'), peers: radioClients.size };
+      },
+    },
+    {
+      name: 'ax_read',
+      title: 'Read AX state',
+      description: 'Read live server state: contracts (module capabilities and verbs), scopes (agent bindings and param grid), table, spool (persisted wire), visuals, or radio (recent radio log).',
+      inputSchema: {
+        type: 'object',
+        properties: { what: { type: 'string', enum: ['contracts', 'scopes', 'table', 'spool', 'visuals', 'radio'] }, limit: { type: 'integer', default: 32 } },
+        required: ['what'],
+      },
+      annotations: { readOnlyHint: true },
+      run: (a) => {
+        const limit = Math.max(1, Math.min(Number(a.limit) || 32, RADIO_LOG_MAX));
+        switch (a.what) {
+          case 'contracts': return { contracts: AIMCP_CONTRACTS, serverBacked: ['agent_orchestrator', 'table_router', 'av_beacon', 'endo_exo_radio'] };
+          case 'scopes': return { knownPDomains: KNOWN_P_DOMAINS, bindings: agentScopeRegistry.listBindings(), liveParamGrid: agentScopeRegistry.listGrid() };
+          case 'table': return { meta: headlessTableRouter.getTableMeta(), tables: headlessTableRouter.listTableNames(), rows: headlessTableRouter.readSortedRows(), wire: headlessTableRouter.renderActiveTableWire() };
+          case 'spool': { const wire = buildSpoolSnapshot(); return { filePath: SPOOL_REL_PATH, bytes: utf8ByteLength(wire), sha256: sha256Hex(wire), wire }; }
+          case 'visuals': return { count: recentVisualBeacons.length, beacons: recentVisualBeacons };
+          case 'radio': return { peers: radioClients.size, lastSeq: radioSeq, entries: radioLog.slice(-limit) };
+          default: throw new Error("'what' must be one of contracts, scopes, table, spool, visuals, radio");
+        }
+      },
+    },
+  ];
+  const mcp = createMcpHandlers(
+    {
+      name: 'u2ax-looking-glass',
+      title: 'U2AX Looking Glass (SHIT v6.9)',
+      version: '0.1.0',
+      instructions:
+        'Tools for the SHIT v6.9 ($#!¤) wire protocol and the AX Looking Glass server. Rows end with ¤, columns split on #, spaces are written ·. ' +
+        'Use shit_validate before sending frames, ax_read to inspect state, ax_dispatch to change agent scopes/throttles/table state, and ax_radio_send to talk on the radio bus. Spec: GET /SPEC.txt.',
+    },
+    mcpTools,
+    (name, _args, ok) => radioRecord('mcp', `mcp_call#${packShitCell(name)}#${ok ? 'ok' : 'err'}¤`)
+  );
+  app.post('/mcp', mcp.post);
+  app.get('/mcp', mcp.notAllowed);
+  app.delete('/mcp', mcp.notAllowed);
+
   // The app is served under APP_BASE (/d/). Keep this in step with vite.config.ts `base`
   // and the <base href> in index.html.
   if (!IS_PROD) {
@@ -717,6 +887,7 @@ async function startServer(): Promise<void> {
     console.log(`  root site      http://localhost:${PORT}/`);
     console.log(`  param monitor  http://localhost:${PORT}${APP_BASE}`);
     console.log(`  ENDO/EXO radio ws://127.0.0.1:${RADIO_PORT}`);
+    console.log(`  MCP endpoint   http://localhost:${PORT}/mcp`);
     if (process.env.AX_OPEN === '1') {
       openInBrowser(`http://localhost:${PORT}/`);
       openInBrowser(`http://localhost:${PORT}${APP_BASE}`);
