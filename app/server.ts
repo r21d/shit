@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { spawn } from 'node:child_process';
+import { WebSocketServer, WebSocket } from 'ws';
 import { AIMCP_CONTRACTS, type CapabilityId } from './src/app/o/aimcp.contracts';
 import { AgentScopeRegistry, KNOWN_P_DOMAINS } from './src/app/o/agent-scope';
 import { HeadlessTableRouter } from './src/app/o/headless-table-router';
@@ -30,6 +32,19 @@ const PORT = Number(process.env.PORT) || 3472;
 const APP_BASE = '/d/';
 const APP_BASE_NO_SLASH = '/d';
 const IS_PROD = process.env.NODE_ENV === 'production';
+// ENDO/EXO radio peer the front end dials (O_CONTRACT.transportUrl = ws://127.0.0.1:24102).
+const RADIO_PORT = Number(process.env.RADIO_PORT) || 24102;
+const RADIO_LOG_MAX = 512;
+
+function openInBrowser(url: string): void {
+  const [cmd, args] =
+    process.platform === 'win32'
+      ? ['cmd', ['/c', 'start', '""', url]]
+      : process.platform === 'darwin'
+        ? ['open', [url]]
+        : ['xdg-open', [url]];
+  spawn(cmd, args, { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+}
 
 function readRepoFile(relPath: string): string {
   return fs.readFileSync(path.join(REPO_ROOT, relPath), 'utf8');
@@ -107,6 +122,74 @@ async function startServer(): Promise<void> {
     }
   }, 15000);
   scourInterval.unref();
+
+  // ENDO/EXO radio hub. Every frame a client sends is validated, logged with a sequence number,
+  // relayed to the other clients (so the /d/ monitor sees live AX traffic), and answered:
+  // scope/table verbs go through the same dispatchers as POST /api/ax/dispatch, exo_since/exo_pull
+  // read the log, and anything else gets a relay ack.
+  interface RadioEntry { readonly seq: number; readonly ts: number; readonly origin: string; readonly wire: string; readonly sha256: string; }
+  const radioLog: RadioEntry[] = [];
+  let radioSeq = 0;
+  const radioClients = new Set<WebSocket>();
+
+  const radioBroadcast = (wire: string, except?: WebSocket): void => {
+    for (const c of radioClients) {
+      if (c !== except && c.readyState === WebSocket.OPEN) c.send(wire);
+    }
+  };
+
+  const radioRecord = (origin: string, wire: string): RadioEntry => {
+    const entry: RadioEntry = { seq: ++radioSeq, ts: Math.floor(Date.now() / 1000), origin, wire, sha256: sha256Hex(wire) };
+    radioLog.push(entry);
+    if (radioLog.length > RADIO_LOG_MAX) radioLog.shift();
+    return entry;
+  };
+
+  const beaconRow = (e: RadioEntry): string =>
+    `beacon#${e.seq}#${e.ts}#${packShitCell(e.origin)}#bytes=${utf8ByteLength(e.wire)}#sha256=${e.sha256}¤`;
+
+  const radioAnswer = (wire: string, origin: string): string => {
+    const clean = wire.replace(/¤!?$/, '');
+    const parts = clean.split('#');
+    const verb = parts[0];
+    if (verb === 'exo_since') {
+      const since = Number(parts[1]) || 0;
+      const max = Math.min(Number(parts[2]) || 32, 256);
+      const rows = radioLog.filter((e) => e.seq > since).slice(0, max).map(beaconRow).join('');
+      return `$#!exo#6.9¤${rows}`;
+    }
+    if (verb === 'exo_pull') {
+      const e = radioLog.find((x) => x.seq === Number(parts[1]));
+      return e
+        ? `$#!exo#6.9¤exo_data#${e.seq}#${packShitCell(e.wire)}¤`
+        : `$#!exo#6.9¤exo_miss#${packShitCell(parts[1] ?? '')}¤`;
+    }
+    const scope = agentScopeRegistry.dispatchFrame(wire, origin);
+    if (scope.handled) { radioRecord(origin, wire); flushSpoolToDisk(); return scope.ackFrame; }
+    const table = headlessTableRouter.dispatchVerb(wire, origin);
+    if (table.handled) { radioRecord(origin, wire); flushSpoolToDisk(); return table.tableWire; }
+    const e = radioRecord(origin, wire);
+    return `endo_tx#${e.seq}#${packShitCell(origin)}#ok#verb=${packShitCell(verb || 'empty')}#peers=${radioClients.size - 1}¤`;
+  };
+
+  const radio = new WebSocketServer({ host: '127.0.0.1', port: RADIO_PORT });
+  radio.on('error', (err) => console.error(`ENDO/EXO radio unavailable on ws://127.0.0.1:${RADIO_PORT}: ${err.message}`));
+  radio.on('connection', (ws, req) => {
+    const origin = `radio:${req.socket.remotePort ?? 'peer'}`;
+    radioClients.add(ws);
+    ws.on('message', (data) => {
+      const wire = Buffer.isBuffer(data) ? data.toString('utf8') : Array.isArray(data) ? Buffer.concat(data).toString('utf8') : Buffer.from(data).toString('utf8');
+      const report = validateProtocolPayload(wire, { strict: false });
+      if (!report.valid) {
+        ws.send(`ctl#0#REJECT#${packShitCell(report.errors[0] ?? 'invalid frame')}¤`);
+        return;
+      }
+      if (!/^exo_(since|pull)#/.test(wire)) radioBroadcast(wire, ws);
+      const reply = radioAnswer(wire, origin);
+      ws.send(reply);
+    });
+    ws.on('close', () => radioClients.delete(ws));
+  });
 
   app.use(express.json({ limit: '1mb' }));
   app.use(express.text({ type: ['text/plain', 'application/vnd.r21d.shit'], limit: '1mb' }));
@@ -412,6 +495,7 @@ async function startServer(): Promise<void> {
         receivedTs: Math.floor(Date.now() / 1000),
       };
       recentVisualBeacons.unshift(record);
+      radioRecord(`http:${sessionId}`, seg);
       if (recentVisualBeacons.length > 24) recentVisualBeacons.length = 24;
 
       const spool = flushSpoolToDisk();
@@ -439,6 +523,8 @@ async function startServer(): Promise<void> {
 
     const scopeOutcome = agentScopeRegistry.dispatchFrame(frame, sessionId);
     if (scopeOutcome.handled) {
+      radioRecord(`http:${sessionId}`, frame);
+      radioBroadcast(frame);
       const spool = flushSpoolToDisk();
       if (req.query.format === 'shit') {
         res.setHeader('Content-Type', 'application/vnd.r21d.shit; charset=utf-8');
@@ -460,6 +546,8 @@ async function startServer(): Promise<void> {
 
     const tableOutcome = headlessTableRouter.dispatchVerb(frame, sessionId);
     if (tableOutcome.handled) {
+      radioRecord(`http:${sessionId}`, frame);
+      radioBroadcast(frame);
       const spool = flushSpoolToDisk();
       if (req.query.format === 'shit') {
         res.setHeader('Content-Type', 'application/vnd.r21d.shit; charset=utf-8');
@@ -628,6 +716,11 @@ async function startServer(): Promise<void> {
     console.log(`AX Looking Glass listening on http://0.0.0.0:${PORT}`);
     console.log(`  root site      http://localhost:${PORT}/`);
     console.log(`  param monitor  http://localhost:${PORT}${APP_BASE}`);
+    console.log(`  ENDO/EXO radio ws://127.0.0.1:${RADIO_PORT}`);
+    if (process.env.AX_OPEN === '1') {
+      openInBrowser(`http://localhost:${PORT}/`);
+      openInBrowser(`http://localhost:${PORT}${APP_BASE}`);
+    }
   });
 }
 

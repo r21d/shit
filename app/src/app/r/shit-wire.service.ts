@@ -124,6 +124,12 @@ export class ShitWireService implements OnDestroy {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private localAutoMode = false;
 
+  private static readonly RADIO_VERBS: ReadonlySet<string> = new Set(['exo_since', 'exo_pull', 'throw']);
+  private static readonly PEER_STATE_VERBS: ReadonlySet<string> = new Set([
+    'agent_scope', 'agent_throttle', 'param_grid',
+    'table_select', 'col_filter', 'weight_sort', 'assign', 'clip_trigger', 'ticket_ack', 'ticket_scour',
+  ]);
+
   private static readonly BASE_DELAY_MS = 1000;
   private static readonly MAX_DELAY_MS = 16000;
 
@@ -280,6 +286,18 @@ export class ShitWireService implements OnDestroy {
       }
     }
 
+    // A scope/table frame relayed from another radio peer updates this console's param grid and table.
+    if (source === 'IN' && ShitWireService.PEER_STATE_VERBS.has(text.split('#', 1)[0])) {
+      const verb = text.split('#', 1)[0];
+      if (verb === 'agent_scope' || verb === 'agent_throttle' || verb === 'param_grid') {
+        this.scopeRegistry.dispatchFrame(text, 'radio-peer');
+        this.syncStateFromRegistries();
+      } else {
+        const outcome = this.tableRouter.dispatchVerb(text, 'radio-peer');
+        this.syncStateFromRegistries(outcome.tableWire);
+      }
+    }
+
     this.wireBytes.set(rawBytes);
     if (text.includes('ctl#') || text.startsWith('$#!ctl') || text.includes('seq=')) {
       this.ctlHistory.update((prev) => [text, ...prev].slice(0, 50));
@@ -310,6 +328,11 @@ export class ShitWireService implements OnDestroy {
 
     if (this.socket?.readyState === WebSocket.OPEN) {
       this.socket.send(normalized);
+      // The radio hub answers radio verbs itself; everything else (scope/table state, ConPTY, JIT
+      // cores, notes) still runs locally so the console keeps working while connected.
+      if (!ShitWireService.RADIO_VERBS.has(normalized.split('#', 1)[0])) {
+        this.simulateLoopbackResponse(normalized);
+      }
       return;
     }
 

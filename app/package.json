@@ -6,6 +6,7 @@
   "description": "AX Looking Glass: Angular console and Express server for SHIT v6.9 MCP/AX interop. Served under /d/.",
   "scripts": {
     "dev": "tsx watch server.ts",
+    "dev:open": "cross-env AX_OPEN=1 tsx server.ts",
     "build": "vite build",
     "start": "cross-env NODE_ENV=production tsx server.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json"
@@ -22,6 +23,7 @@
     "express": "5.3.0",
     "rxjs": "7.8.2",
     "tslib": "2.8.1",
+    "ws": "8.23.2",
     "zone.js": "0.16.4"
   },
   "devDependencies": {
@@ -31,6 +33,7 @@
     "@tailwindcss/vite": "4.3.5",
     "@types/express": "5.0.6",
     "@types/node": "26.6.11",
+    "@types/ws": "8.18.2",
     "cross-env": "7.0.3",
     "tailwindcss": "4.3.5",
     "tsx": "4.23.15",
