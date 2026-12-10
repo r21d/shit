@@ -12,7 +12,7 @@ export interface McpTool {
   readonly inputSchema: Record<string, unknown>;
   readonly annotations?: Record<string, unknown>;
   /** Returns the tool result payload; throw to report a tool error (isError: true). */
-  readonly run: (args: Record<string, unknown>) => unknown;
+  readonly run: (args: Record<string, unknown>) => unknown | Promise<unknown>;
 }
 
 export interface McpServerInfo {
@@ -40,7 +40,7 @@ const rpcError = (id: JsonRpcMessage['id'], code: number, message: string) => ({
 export function createMcpHandlers(info: McpServerInfo, tools: readonly McpTool[], onCall?: (name: string, args: Record<string, unknown>, ok: boolean) => void) {
   const byName = new Map(tools.map((t) => [t.name, t]));
 
-  const handle = (msg: JsonRpcMessage): object | null => {
+  const handle = async (msg: JsonRpcMessage): Promise<object | null> => {
     if (msg?.jsonrpc !== '2.0' || typeof msg.method !== 'string') {
       // A JSON-RPC response or malformed message. Responses from the client need no reply.
       return msg && 'id' in msg && !('method' in msg) ? null : rpcError(msg?.id, -32600, 'Invalid Request');
@@ -81,7 +81,7 @@ export function createMcpHandlers(info: McpServerInfo, tools: readonly McpTool[]
         if (!tool) return rpcError(id, -32602, `Unknown tool: ${name}`);
         const args = (params.arguments && typeof params.arguments === 'object' ? params.arguments : {}) as Record<string, unknown>;
         try {
-          const out = tool.run(args);
+          const out = await tool.run(args);
           onCall?.(name, args, true);
           const text = typeof out === 'string' ? out : JSON.stringify(out, null, 2);
           return {
@@ -107,7 +107,7 @@ export function createMcpHandlers(info: McpServerInfo, tools: readonly McpTool[]
     }
   };
 
-  const post = (req: Request, res: Response): void => {
+  const post = async (req: Request, res: Response): Promise<void> => {
     // DNS-rebinding guard: browsers send Origin; only local pages may talk to this endpoint.
     const origin = req.headers.origin;
     if (origin && !LOCAL_ORIGIN.test(origin)) {
@@ -120,12 +120,12 @@ export function createMcpHandlers(info: McpServerInfo, tools: readonly McpTool[]
       return;
     }
     if (Array.isArray(body)) {
-      const replies = body.map((m) => handle(m as JsonRpcMessage)).filter((r): r is object => r !== null);
+      const replies = (await Promise.all(body.map((m) => handle(m as JsonRpcMessage)))).filter((r): r is object => r !== null);
       if (replies.length === 0) res.status(202).end();
       else res.json(replies);
       return;
     }
-    const reply = handle(body as JsonRpcMessage);
+    const reply = await handle(body as JsonRpcMessage);
     if (reply === null) res.status(202).end();
     else res.json(reply);
   };

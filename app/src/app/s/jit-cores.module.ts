@@ -5,7 +5,7 @@ import { packShitCell, unpackShitCell } from '../o/shit-pack.util';
 
 export interface ActiveCore {
   readonly coreId: string;
-  readonly engine: 'lua' | 'r' | 'gpu';
+  readonly engine: 'lua' | 'r' | 'js' | 'gpu';
   readonly banner: string;
 }
 
@@ -52,6 +52,13 @@ export interface CtlTelemetry {
               (click)="spoolCore('r')"
             >
               + Spool RCore
+            </button>
+            <button
+              type="button"
+              class="px-3 py-1.5 rounded bg-[#181C27] border border-[#34D399]/40 text-[#34D399] hover:border-[#34D399] text-xs font-medium cursor-pointer"
+              (click)="spoolCore('js')"
+            >
+              + Spool JSCore
             </button>
             <button
               type="button"
@@ -198,7 +205,7 @@ export interface CtlTelemetry {
             rows="3"
             [value]="codeBuffer()"
             (input)="codeBuffer.set($any($event.target).value)"
-            placeholder="LuaJIT or R expression / function definition..."
+            placeholder="LuaJIT, JS or R expression / definition (exec and inject need an armed preflight gate)"
             aria-label="LuaJIT or R Code Pad"
           ></textarea>
 
@@ -215,25 +222,23 @@ export class JitCoresModuleComponent {
   readonly skel = viewChild.required<AimcpSkeletonComponent>('skel');
 
   readonly spoolLabel = signal<string>('rf-math');
-  readonly activeCores = signal<readonly ActiveCore[]>([
-    { coreId: 'rf-math-0001', engine: 'lua', banner: 'ready' },
-  ]);
-  readonly selectedCoreId = signal<string>('rf-math-0001');
+  readonly activeCores = signal<readonly ActiveCore[]>([]);
+  readonly selectedCoreId = signal<string>('');
 
   readonly intentTag = signal<string>('octave_shift');
   readonly codeBuffer = signal<string>('function shift40(hz) return hz * (2^40) / 1e12 end');
 
   readonly latestCtl = signal<CtlTelemetry>({
     seq: 0,
-    coreId: 'rf-math-0001',
-    engine: 'lua',
+    coreId: '',
+    engine: '',
     sig: 'CONTINUE',
-    flag: 'NOMINAL',
-    dtUs: 242.5,
-    memKb: 18.4,
-    ratio: 5.4,
+    flag: 'IDLE',
+    dtUs: 0,
+    memKb: 0,
+    ratio: 0,
     step: 0,
-    output: 'ready',
+    output: 'spool a core, arm the preflight gate, then exec',
   });
 
   readonly dtPercent = computed(() => Math.min(100, (this.latestCtl().dtUs / 25000) * 100));
@@ -251,7 +256,7 @@ export class JitCoresModuleComponent {
 
         if (cells[0] === 'spooled' && cells.length >= 4) {
           const coreId = cells[1];
-          const eng = (cells[2] as 'lua' | 'r' | 'gpu') || 'lua';
+          const eng = (cells[2] as ActiveCore['engine']) || 'lua';
           const banner = cells.slice(3).join('#');
           this.activeCores.update((list) =>
             list.some((c) => c.coreId === coreId) ? list : [...list, { coreId, engine: eng, banner }]
@@ -265,6 +270,11 @@ export class JitCoresModuleComponent {
           }
         } else if (cells[0].startsWith('seq=')) {
           this.parseCtlTelemetryRow(cells);
+        } else if (cells[0] === 'ctl' && (cells[2] === 'HALT' || cells[2] === 'ERR' || cells[2] === 'REJECT')) {
+          // Gate refusals, missing engines and dead cores: show them where the result would be.
+          const verb = cells[4] ?? cells[3] ?? '';
+          if (!['spool', 'inject', 'exec', 'diag', 'kill'].some((v) => row.includes(v)) && cells[3] !== 'ENGINE_UNAVAILABLE' && cells[3] !== 'NO_SUCH_CORE') continue;
+          this.latestCtl.update((prev) => ({ ...prev, sig: 'HALT', flag: cells[3] ?? cells[2], output: unpackShitCell(cells.slice(3).join(' ')) || verb }));
         }
       }
     });
@@ -304,7 +314,7 @@ export class JitCoresModuleComponent {
     this.latestCtl.set({ seq, coreId, engine, sig, flag, dtUs, memKb, ratio, step, output });
   }
 
-  spoolCore(engine: 'lua' | 'r'): void {
+  spoolCore(engine: 'lua' | 'r' | 'js'): void {
     const lbl = packShitCell(this.spoolLabel().trim() || engine);
     this.skel().dispatchVerb('spool', `${engine}#${lbl}`);
   }
@@ -330,8 +340,8 @@ export class JitCoresModuleComponent {
   }
 
   runDiag(): void {
-    const filter = packShitCell(this.intentTag().trim());
-    this.skel().dispatchVerb('diag', filter);
+    // Diag lists every core; the intent tag names a computation, not a core filter.
+    this.skel().dispatchVerb('diag', '');
   }
 
   loadPreset(): void {
@@ -339,6 +349,9 @@ export class JitCoresModuleComponent {
     if (active?.engine === 'r') {
       this.intentTag.set('lm_slope');
       this.codeBuffer.set('coef(lm(c(2.1,3.9,6.2,8.0,10.1)~c(1:5)))[[2]]');
+    } else if (active?.engine === 'js') {
+      this.intentTag.set('octave_shift');
+      this.codeBuffer.set('`A4=${(440 * 2 ** 40 / 1e12).toFixed(3)}_THz`');
     } else {
       this.intentTag.set('octave_shift');
       this.codeBuffer.set('return string.format("A4=%.3f_THz", 440 * (2^40) / 1e12)');

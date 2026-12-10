@@ -6,7 +6,7 @@ import {
   validateProtocolPayload,
   type ProtocolValidationReport,
 } from '../o/protocol-validator';
-import { type CapabilityId } from '../o/aimcp.contracts';
+import { AIMCP_CONTRACTS, type CapabilityId } from '../o/aimcp.contracts';
 import {
   AgentScopeRegistry,
   type AgentBinding,
@@ -124,7 +124,11 @@ export class ShitWireService implements OnDestroy {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private localAutoMode = false;
 
-  private static readonly RADIO_VERBS: ReadonlySet<string> = new Set(['exo_since', 'exo_pull', 'throw']);
+  /** Verbs only the AX server can answer: capability modules plus the radio log. */
+  private static readonly SERVER_VERBS: ReadonlySet<string> = new Set([
+    'exo_since', 'exo_pull', 'throw', 'knob',
+    ...(['jit_cores', 'conpty_host', 'preflight_gate', 'ether_culture', 'proto_chains'] as const).flatMap((c) => AIMCP_CONTRACTS[c].inboundVerbs),
+  ]);
   private static readonly PEER_STATE_VERBS: ReadonlySet<string> = new Set([
     'agent_scope', 'agent_throttle', 'param_grid',
     'table_select', 'col_filter', 'weight_sort', 'assign', 'clip_trigger', 'ticket_ack', 'ticket_scour',
@@ -328,9 +332,9 @@ export class ShitWireService implements OnDestroy {
 
     if (this.socket?.readyState === WebSocket.OPEN) {
       this.socket.send(normalized);
-      // The radio hub answers radio verbs itself; everything else (scope/table state, ConPTY, JIT
-      // cores, notes) still runs locally so the console keeps working while connected.
-      if (!ShitWireService.RADIO_VERBS.has(normalized.split('#', 1)[0])) {
+      // The server runs every module now. Scope/table frames are also applied locally so this
+      // console's param grid and table mirror the server without waiting for a round trip.
+      if (ShitWireService.PEER_STATE_VERBS.has(normalized.split('#', 1)[0])) {
         this.simulateLoopbackResponse(normalized);
       }
       return;
@@ -352,55 +356,14 @@ export class ShitWireService implements OnDestroy {
     const verb = parts[0];
     let reply = '';
 
-    if (verb === 'spool') {
-      const eng = parts[1] || 'lua';
-      const lbl = parts[2] || eng;
-      const coreId = `${unpackShitCell(lbl).replace(/\s+/g, '-')}-${String(++this.ctlSeq).padStart(4, '0')}`;
-      reply = `$#!jit#6.9\u00a4spooled#${coreId}#${eng}#ready\u00a4`;
-    } else if (verb === 'kill') {
-      reply = `$#!jit#6.9\u00a4killed#${parts[1] || ''}\u00a4`;
-    } else if (verb === 'inject' || verb === 'exec' || verb === 'diag') {
-      const cid = parts[1] || 'core-0001';
-      const seq = ++this.ctlSeq;
-      const dt = (180 + (seq * 73) % 920).toFixed(1);
-      const mem = (12.4 + ((seq * 1.7) % 48)).toFixed(2);
-      const ratio = (4.6 + ((seq * 0.35) % 2.4)).toFixed(2);
-      const out = verb === 'diag' ? 'nominal_0_faults' : 'ok_evaluated_440_shift40=483.785_THz';
-      reply = `$#!ctl#6.9\u00a4seq=${seq}#core=${cid}#eng=lua#sig=CONTINUE#flag=NOMINAL#dt_us=${dt}#mem_kb=${mem}#ratio=${ratio}#step=${seq}#${packShitCell(out)}\u00a4`;
-    } else if (verb === 'preflight') {
-      reply = `$#!ctl#6.9\u00a4PREFLIGHT_ARMED#${parts[1] || 'r1'}#${parts[2] || 'P:ax_wire_core'}\u00a4`;
-    } else if (verb === 'fuck') {
-      reply = `$#!ctl#6.9\u00a4HALT#fucked#${parts[1] || 'r1'}#${parts[2] || 'all'}\u00a4`;
-    } else if (verb === 'exo_since') {
-      const nextSeq = this.lastExoSeq() + 1;
-      reply =
-        `$#!exo#6.9\u00a4` +
-        `beacon#${nextSeq}#1765241480#endo.lab#bytes=128#sha256=a1b2c3d4e5f60718293a4b5c6d7e8f901234567890abcdef1234567890abcdef\u00a4` +
-        `beacon#${nextSeq + 1}#1765241495#exo.relay#bytes=256#sha256=f0e1d2c3b4a5968778695a4b3c2d1e0f1234567890abcdef1234567890abcdef\u00a4`;
-    } else if (verb === 'exo_pull') {
-      reply = `$#!exo#6.9\u00a4exo_data#${parts[1] || '1'}#${packShitCell('$shit#ver#!6.9\u00a4beacon#verified_sealed_payload\u00a4!')}\u00a4`;
-    } else if (verb === 'throw') {
-      reply = `endo_tx#${this.lastExoSeq() + 1}#${parts[2] || 'endo.lab'}#ok\u00a4`;
-    } else if (verb === 'knob') {
-      reply = `$#!ctl#6.9\u00a4knob_ack#${parts.slice(1).join('#')}\u00a4`;
-    } else if (verb === 'pty_spawn') {
-      const sid = parts[1] || 'pwsh-ax';
-      reply = `pty.${sid}#${packShitCell(`\r\n[ConPTY:${sid}] session spawned\r\nPS> `)}\u00a4`;
-    } else if (verb === 'pty_in') {
-      const sid = parts[1] || 'pwsh-ax';
-      const txt = unpackShitCell(parts[2] || '');
-      const echo = txt === '\r' ? `\r\nPS> ` : txt;
-      reply = `pty.${sid}#${packShitCell(echo)}\u00a4`;
-    } else if (verb === 'note') {
-      const seq = ++this.ctlSeq;
-      reply = `$#!notes#6.9\u00a4note_ok#${seq}#${parts[1] || 'got_stuck'}#${parts[2] || 'node'}#${parts[3] || ''}\u00a4`;
-    } else if (verb === 'notes') {
-      const seq = ++this.ctlSeq;
-      reply = `$#!notes#6.9\u00a4note_item#${seq}#im_perplexed#luacore#${packShitCell('Verify @<N>! byte length before UDP multicast throw')}\u00a4`;
-    } else if (verb === 'graph_up') {
-      reply = `graph_ok#${++this.ctlSeq}\u00a4`;
-    } else if (verb === 'proto_def' || verb === 'proto_run') {
-      reply = `proto_ok#${parts[1] || 'macro'}#0_tokens\u00a4`;
+    if (ShitWireService.SERVER_VERBS.has(verb)) {
+      // These modules run on the server (real ConPTY, JIT cores, gate, notes, protos, radio log).
+      // Offline there is nothing to run them, so say so instead of inventing a result.
+      reply = `$#!ctl#6.9\u00a4ctl#0#HALT#OFFLINE#${verb}#connect·the·radio·to·${packShitCell(this.activeUrl)}\u00a4`;
+      if (verb === 'pty_spawn') {
+        const sid = parts[1] || 'pwsh-ax';
+        this.ptyChunk.set({ sessionId: sid, data: `\r\n\x1b[31m[offline]\x1b[0m ConPTY needs the AX server: connect the radio, then spawn again.\r\n`, seq: ++this.ptySeq });
+      }
     } else if (verb === 'agent_scope' || verb === 'agent_throttle' || verb === 'param_grid') {
       const outcome = this.scopeRegistry.dispatchFrame(frame, 'u2ax-loopback');
       this.syncStateFromRegistries();

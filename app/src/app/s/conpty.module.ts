@@ -42,7 +42,7 @@ import { packShitCell } from '../o/shit-pack.util';
             class="flex-1 min-w-[180px] bg-[#12151E] border border-[#262C3B] text-[#ECEEF2] rounded px-2.5 py-1.5 text-xs font-mono"
             [value]="newCwd()"
             (input)="newCwd.set($any($event.target).value)"
-            placeholder="Working Directory"
+            placeholder="Working directory (default: repo root)"
             aria-label="Working Directory"
           />
           <button
@@ -111,9 +111,10 @@ export class ConPtyModuleComponent implements OnDestroy {
 
   readonly newSessionId = signal<string>('pwsh-ax');
   readonly newCmd = signal<string>('pwsh.exe -NoLogo -NoProfile');
-  readonly newCwd = signal<string>('S:\\Users\\Administrator\\Saved Games\\temp_git');
+  // Empty = the server's repo root.
+  readonly newCwd = signal<string>('');
 
-  readonly sessions = signal<readonly string[]>(['pwsh-ax', 'gemini-cli', 'claude-code']);
+  readonly sessions = signal<readonly string[]>([]);
   readonly activeSession = signal<string>('pwsh-ax');
   readonly cols = signal<number>(120);
   readonly rows = signal<number>(24);
@@ -162,6 +163,25 @@ export class ConPtyModuleComponent implements OnDestroy {
 
       this.term = term;
       term.writeln(`\x1b[33m[O:conpty_host]\x1b[0m Attached to \x1b[36mpty.${this.activeSession()}\x1b[0m`);
+    });
+
+    // Server notices for sessions: gate refusals, starts and exits land in the terminal itself.
+    effect(() => {
+      const raw = this.skel().store.rawWireText();
+      if (!raw || !this.term) return;
+      for (const row of raw.split('¤')) {
+        const cells = row.split('#');
+        if (cells[0] === 'ctl' && cells[2] === 'HALT' && cells[4]?.startsWith('pty_spawn')) {
+          this.term.writeln(`\r\n\x1b[31m[O:preflight_gate]\x1b[0m ${cells[3]}: arm the gate on /d/gate (Pre-Flight Gate), then Spawn Session again.`);
+        } else if (cells[0] === 'ctl' && cells[3] === 'NO_SUCH_PTY') {
+          this.term.writeln(`\r\n\x1b[33m[O:conpty_host]\x1b[0m pty.${cells[4]} is not running. Spawn it first.`);
+        } else if (cells[0] === 'pty_started' && cells[1] === this.activeSession()) {
+          this.term.writeln(`\x1b[32m[O:conpty_host]\x1b[0m pty.${cells[1]} ${cells[2]}${cells[5] === 'reattached' ? ' (re-attached)' : ''}`);
+        } else if (cells[0] === 'pty_stopped') {
+          if (cells[1] === this.activeSession()) this.term.writeln(`\r\n\x1b[33m[O:conpty_host]\x1b[0m pty.${cells[1]} exited (${cells[2]})`);
+          this.sessions.update((list) => list.filter((s) => s !== cells[1]));
+        }
+      }
     });
 
     effect(() => {

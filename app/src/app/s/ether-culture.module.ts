@@ -1,5 +1,5 @@
 // S-PLANE: Ether Culture Notes & O-S-P-R Graph Edge Offload
-import { Component, computed, effect, signal, viewChild } from '@angular/core';
+import { Component, afterNextRender, computed, effect, signal, viewChild } from '@angular/core';
 import { AimcpSkeletonComponent } from './module-skeleton.component';
 import { packShitCell, unpackShitCell } from '../o/shit-pack.util';
 
@@ -198,15 +198,9 @@ export class EtherCultureModuleComponent {
   readonly graphRel = signal<string>('binds_wal_vault');
   readonly lastGraphSeq = signal<number>(0);
 
-  private localSeq = 1;
-  readonly notes = signal<readonly EtherNoteItem[]>([
-    {
-      seq: 1,
-      tag: 'sovereign_insight',
-      target: 'O:codec_v6.9',
-      body: 'Single-pass %XX cell escapes preserve row cardinality across JSON, XML, and ConPTY streams.',
-    },
-  ]);
+  private localSeq = 0;
+  /** Server-persisted notes (.ax_state/ether_culture.shit), newest first. */
+  readonly notes = signal<readonly EtherNoteItem[]>([]);
 
   readonly filteredNotes = computed(() => {
     const f = this.filterTag();
@@ -215,6 +209,8 @@ export class EtherCultureModuleComponent {
   });
 
   constructor() {
+    afterNextRender(() => this.skel().dispatchVerb('notes', '#50'));
+
     effect(() => {
       const raw = this.skel().store.rawWireText();
       if (!raw) return;
@@ -231,7 +227,9 @@ export class EtherCultureModuleComponent {
           const target = unpackShitCell(cells[3]);
           const body = cells.length >= 5 ? unpackShitCell(cells.slice(4).join('#')) : target;
           this.notes.update((prev) =>
-            prev.some((x) => x.seq === seq) ? prev : [{ seq, tag, target, body }, ...prev].slice(0, 64)
+            prev.some((x) => x.seq === seq)
+              ? prev
+              : [...prev, { seq, tag, target, body }].sort((a, b) => b.seq - a.seq).slice(0, 64)
           );
         }
       }
@@ -244,8 +242,7 @@ export class EtherCultureModuleComponent {
     const tag = this.selectedTag();
     const target = this.targetNode().trim() || 'global';
 
-    const seq = ++this.localSeq;
-    this.notes.update((prev) => [{ seq, tag, target, body }, ...prev].slice(0, 64));
+    // The server assigns the seq and broadcasts note_ok to every console, this one included.
     this.skel().dispatchVerb('note', `${tag}#${packShitCell(target)}#${packShitCell(body)}`);
     this.noteBody.set('');
   }

@@ -7,10 +7,11 @@ import { spawn } from 'node:child_process';
 import { WebSocketServer, WebSocket } from 'ws';
 import { AIMCP_CONTRACTS, type CapabilityId } from './src/app/o/aimcp.contracts';
 import { createMcpHandlers, type McpTool } from './mcp';
+import { CapabilityHost, CAPABILITY_VERBS, SERVER_BACKED_CAPABILITIES } from './capabilities';
 import { AgentScopeRegistry, KNOWN_P_DOMAINS } from './src/app/o/agent-scope';
 import { HeadlessTableRouter } from './src/app/o/headless-table-router';
 import { O_CONTRACT } from './src/app/o/O';
-import { packShitCell } from './src/app/o/shit-pack.util';
+import { packShitCell, unpackShitCell } from './src/app/o/shit-pack.util';
 import {
   runBoundaryCleanup,
   runConformanceSuite,
@@ -35,6 +36,9 @@ const APP_BASE_NO_SLASH = '/d';
 const IS_PROD = process.env.NODE_ENV === 'production';
 // ENDO/EXO radio peer the front end dials (O_CONTRACT.transportUrl = ws://127.0.0.1:24102).
 const RADIO_PORT = Number(process.env.RADIO_PORT) || 24102;
+// One bind address for HTTP, /mcp and the radio. Loopback by default: there is no auth, and agents can
+// drive shells through ConPTY once the preflight gate is armed. Set HOST=0.0.0.0 only on a trusted LAN.
+const HOST = process.env.HOST || '127.0.0.1';
 const RADIO_LOG_MAX = 512;
 
 function openInBrowser(url: string): void {
@@ -149,7 +153,10 @@ async function startServer(): Promise<void> {
   const beaconRow = (e: RadioEntry): string =>
     `beacon#${e.seq}#${e.ts}#${packShitCell(e.origin)}#bytes=${utf8ByteLength(e.wire)}#sha256=${e.sha256}¤`;
 
-  const radioAnswer = (wire: string, origin: string): string => {
+  // Keystrokes and resizes are too chatty for the log; everything else a capability handles is logged.
+  const UNLOGGED_CAPABILITY_VERBS = new Set(['pty_in', 'pty_resize']);
+
+  const radioAnswer = async (wire: string, origin: string): Promise<string> => {
     const clean = wire.replace(/¤!?$/, '');
     const parts = clean.split('#');
     const verb = parts[0];
@@ -165,6 +172,11 @@ async function startServer(): Promise<void> {
         ? `$#!exo#6.9¤exo_data#${e.seq}#${packShitCell(e.wire)}¤`
         : `$#!exo#6.9¤exo_miss#${packShitCell(parts[1] ?? '')}¤`;
     }
+    const capReply = await capHost.handle(wire, origin);
+    if (capReply !== null) {
+      if (!UNLOGGED_CAPABILITY_VERBS.has(verb)) radioRecord(origin, wire);
+      return capReply;
+    }
     const scope = agentScopeRegistry.dispatchFrame(wire, origin);
     if (scope.handled) { radioRecord(origin, wire); flushSpoolToDisk(); return scope.ackFrame; }
     const table = headlessTableRouter.dispatchVerb(wire, origin);
@@ -173,21 +185,36 @@ async function startServer(): Promise<void> {
     return `endo_tx#${e.seq}#${packShitCell(origin)}#ok#verb=${packShitCell(verb || 'empty')}#peers=${radioClients.size - (origin.startsWith('radio:') ? 1 : 0)}¤`;
   };
 
-  const radio = new WebSocketServer({ host: '127.0.0.1', port: RADIO_PORT });
-  radio.on('error', (err) => console.error(`ENDO/EXO radio unavailable on ws://127.0.0.1:${RADIO_PORT}: ${err.message}`));
+  const capHost = new CapabilityHost({
+    stateDir: path.dirname(SPOOL_FILE_PATH),
+    repoRoot: REPO_ROOT,
+    emit: (wire) => radioBroadcast(wire),
+    route: (frame, origin) => radioAnswer(frame, origin),
+    baseUrl: () => `http://${HOST === '0.0.0.0' || HOST === '::' ? '127.0.0.1' : HOST.includes(':') ? `[${HOST}]` : HOST}:${PORT}`,
+    recordEdge: (o, s, p, author, rel) => { agentScopeRegistry.recordEdge(o, s, p, author, rel); },
+    sovereignPubKeyHex: process.env.AX_SOVEREIGN_PUBKEY,
+  });
+
+  const radio = new WebSocketServer({ host: HOST, port: RADIO_PORT });
+  radio.on('error', (err) => console.error(`ENDO/EXO radio unavailable on ws://${HOST}:${RADIO_PORT}: ${err.message}`));
   radio.on('connection', (ws, req) => {
     const origin = `radio:${req.socket.remotePort ?? 'peer'}`;
     radioClients.add(ws);
-    ws.on('message', (data) => {
+    ws.on('message', async (data) => {
       const wire = Buffer.isBuffer(data) ? data.toString('utf8') : Array.isArray(data) ? Buffer.concat(data).toString('utf8') : Buffer.from(data).toString('utf8');
-      const report = validateProtocolPayload(wire, { strict: false });
-      if (!report.valid) {
-        ws.send(`ctl#0#REJECT#${packShitCell(report.errors[0] ?? 'invalid frame')}¤`);
-        return;
+      const verb = wire.split('#', 1)[0];
+      // Capability frames carry raw keystrokes and code; the host validates them against their contract.
+      if (!CAPABILITY_VERBS.has(verb)) {
+        const report = validateProtocolPayload(wire, { strict: false });
+        if (!report.valid) {
+          ws.send(`ctl#0#REJECT#${packShitCell(report.errors[0] ?? 'invalid frame')}¤`);
+          return;
+        }
+        // Relay peer traffic; capability outcomes are emitted by the host itself.
+        if (!/^exo_(since|pull)#/.test(wire)) radioBroadcast(wire, ws);
       }
-      if (!/^exo_(since|pull)#/.test(wire)) radioBroadcast(wire, ws);
-      const reply = radioAnswer(wire, origin);
-      ws.send(reply);
+      const reply = await radioAnswer(wire, origin);
+      if (reply && ws.readyState === WebSocket.OPEN) ws.send(reply);
     });
     ws.on('close', () => radioClients.delete(ws));
   });
@@ -440,7 +467,7 @@ async function startServer(): Promise<void> {
     });
   });
 
-  app.post('/api/ax/dispatch', (req, res) => {
+  app.post('/api/ax/dispatch', async (req, res) => {
     const isText = typeof req.body === 'string';
     const frame: string = isText ? req.body : typeof req.body?.frame === 'string' ? req.body.frame : '';
     const sessionId: string = !isText && typeof req.body?.sessionId === 'string' ? req.body.sessionId : 'ax-agent';
@@ -567,11 +594,22 @@ async function startServer(): Promise<void> {
       return;
     }
 
+    if (CAPABILITY_VERBS.has(frame.split('#', 1)[0])) {
+      const reply = await radioAnswer(frame, `http:${sessionId}`);
+      const valid = !/(^|¤)ctl#0#(ERR|REJECT|HALT)#/.test(reply);
+      if (req.query.format === 'shit') {
+        res.setHeader('Content-Type', 'application/vnd.r21d.shit; charset=utf-8');
+        res.status(valid ? 200 : 422).send(reply);
+        return;
+      }
+      res.status(valid ? 200 : 422).json({ handled: true, valid, capability: CAPABILITY_VERBS.get(frame.split('#', 1)[0]), reply });
+      return;
+    }
+
     res.status(422).json({
       handled: false,
       valid: false,
-      error:
-        'Unsupported dispatch verb (expected agent_scope#, agent_throttle#, param_grid#, visual_beacon#, table_select#, col_filter#, weight_sort#, assign#, clip_trigger#, ticket_ack#, or ticket_scour#)',
+      error: `Unsupported dispatch verb. Supported: agent_scope, agent_throttle, param_grid, visual_beacon, table_*, and ${[...CAPABILITY_VERBS.keys()].join(', ')}`,
     });
   });
 
@@ -816,34 +854,88 @@ async function startServer(): Promise<void> {
         'exo_since#<seq>#<max>¤ lists logged frames as beacon rows; exo_pull#<seq>¤ returns one frame; any other frame is logged and acked with its seq.',
       inputSchema: { type: 'object', properties: { frame: { type: 'string' } }, required: ['frame'] },
       annotations: { readOnlyHint: false, destructiveHint: false },
-      run: (a) => {
+      run: async (a) => {
         const wire = str(a.frame, 'frame');
+        if (CAPABILITY_VERBS.has(wire.split('#', 1)[0])) throw new Error('Capability verbs go through ax_capability');
         const report = validateProtocolPayload(wire, { strict: false });
         if (!report.valid) throw new Error(`Invalid frame: ${report.errors.join('; ')}`);
         if (!/^exo_(since|pull)#/.test(wire)) radioBroadcast(wire);
-        return { reply: radioAnswer(wire, 'mcp:radio'), peers: radioClients.size };
+        return { reply: await radioAnswer(wire, 'mcp:radio'), peers: radioClients.size };
+      },
+    },
+    {
+      name: 'ax_capability',
+      title: 'Drive a capability module',
+      description: [
+        'Send one frame to a server-side capability module. Cells are #-separated; pack spaces as ·, # as %23, newlines as %0A.',
+        'preflight_gate: preflight#<req>#P:<domain>#O:<o>|S:<s>|P:<p>#steps:<n>  arms the gate for n executions (10 min TTL);',
+        '  fuck#<req>#<target|all>#<reason>#sig=<ed25519 hex>  halts sessions/cores and disarms.',
+        'jit_cores: spool#<lua|js|r>#<label> -> core id; inject#<core>#<intent>#<code>; exec#<core>#<intent>#<expr>; diag#<filter>; kill#<core>.',
+        'conpty_host: pty_spawn#<sid>#<cmd>#<cwd>; pty_in#<sid>#<text, %0D for Enter>; pty_resize#<sid>#<cols>#<rows>; pty_stop#<sid>.',
+        'ether_culture: note#<got_stuck|im_perplexed|sovereign_insight>#<target>#<body>; notes#<tag or empty>#<limit>; graph_up#O:..#S:..#P:..#<rel>.',
+        'proto_chains: proto_def#<name>#<domain>#<target>#<argc>#<step>#<step>...; proto_run#<name>#<arg1>...; proto_list#.',
+        '  Steps: "GET|POST /api/ax/<x> [body]", any capability/scope/table frame, or "shit <cli args>".',
+        'inject, exec, pty_spawn and shell proto steps each spend one armed preflight step; without one they HALT with PREFLIGHT_REQUIRED.',
+        'Set waitMs (pty verbs) to wait for output and get the session screen back.',
+      ].join('\n'),
+      inputSchema: {
+        type: 'object',
+        properties: {
+          frame: { type: 'string', description: 'e.g. "exec#calc-0001#sum#1+2" or "pty_in#pwsh-ax#Get-Date%0D"' },
+          sessionId: { type: 'string', default: 'mcp-agent' },
+          waitMs: { type: 'integer', minimum: 0, maximum: 10000, default: 0 },
+        },
+        required: ['frame'],
+      },
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+      run: async (a) => {
+        const frame = str(a.frame, 'frame');
+        const verb = frame.split('#', 1)[0];
+        if (!CAPABILITY_VERBS.has(verb)) throw new Error(`Not a capability verb: ${verb}. Use one of: ${[...CAPABILITY_VERBS.keys()].join(', ')}`);
+        const sessionId = typeof a.sessionId === 'string' && a.sessionId ? a.sessionId : 'mcp-agent';
+        const reply = await radioAnswer(frame.endsWith('¤') ? frame : `${frame}¤`, `mcp:${sessionId}`);
+        const halted = /(^|¤)ctl#0#(ERR|REJECT|HALT)#/.test(reply);
+        const waitMs = Math.max(0, Math.min(Number(a.waitMs) || 0, 10_000));
+        let screen: string | undefined;
+        if (verb.startsWith('pty_') && verb !== 'pty_stop' && !halted) {
+          if (waitMs) await new Promise((r) => setTimeout(r, waitMs));
+          try { screen = (capHost.snapshot('pty', { session: unpackShitCell(frame.split('#')[1] ?? ''), limit: 40 }) as { screen?: string }).screen; } catch { /* session gone */ }
+        }
+        return { capability: CAPABILITY_VERBS.get(verb), ok: !halted, reply, ...(screen !== undefined ? { screen } : {}), gate: capHost.snapshot('gate') };
       },
     },
     {
       name: 'ax_read',
       title: 'Read AX state',
-      description: 'Read live server state: contracts (module capabilities and verbs), scopes (agent bindings and param grid), table, spool (persisted wire), visuals, or radio (recent radio log).',
+      description:
+        'Read live server state: contracts (module capabilities and verbs), scopes (agent bindings and param grid), table, spool (persisted wire), visuals, ' +
+        'radio (recent radio log), gate (preflight state), cores (JIT cores and engines), pty (sessions, or one session screen with session=<sid>), notes (ether notes and edges), protos (proto chains).',
       inputSchema: {
         type: 'object',
-        properties: { what: { type: 'string', enum: ['contracts', 'scopes', 'table', 'spool', 'visuals', 'radio'] }, limit: { type: 'integer', default: 32 } },
+        properties: {
+          what: { type: 'string', enum: ['contracts', 'scopes', 'table', 'spool', 'visuals', 'radio', 'gate', 'cores', 'pty', 'notes', 'protos'] },
+          session: { type: 'string', description: 'pty session id, for what=pty' },
+          limit: { type: 'integer', default: 32 },
+        },
         required: ['what'],
       },
       annotations: { readOnlyHint: true },
       run: (a) => {
         const limit = Math.max(1, Math.min(Number(a.limit) || 32, RADIO_LOG_MAX));
         switch (a.what) {
-          case 'contracts': return { contracts: AIMCP_CONTRACTS, serverBacked: ['agent_orchestrator', 'table_router', 'av_beacon', 'endo_exo_radio'] };
+          case 'contracts': return { contracts: AIMCP_CONTRACTS, serverBacked: SERVER_BACKED_CAPABILITIES, engines: capHost.engines() };
+          case 'gate':
+          case 'cores':
+          case 'pty':
+          case 'notes':
+          case 'protos':
+            return capHost.snapshot(a.what, { session: typeof a.session === 'string' && a.session ? a.session : undefined, limit });
           case 'scopes': return { knownPDomains: KNOWN_P_DOMAINS, bindings: agentScopeRegistry.listBindings(), liveParamGrid: agentScopeRegistry.listGrid() };
           case 'table': return { meta: headlessTableRouter.getTableMeta(), tables: headlessTableRouter.listTableNames(), rows: headlessTableRouter.readSortedRows(), wire: headlessTableRouter.renderActiveTableWire() };
           case 'spool': { const wire = buildSpoolSnapshot(); return { filePath: SPOOL_REL_PATH, bytes: utf8ByteLength(wire), sha256: sha256Hex(wire), wire }; }
           case 'visuals': return { count: recentVisualBeacons.length, beacons: recentVisualBeacons };
           case 'radio': return { peers: radioClients.size, lastSeq: radioSeq, entries: radioLog.slice(-limit) };
-          default: throw new Error("'what' must be one of contracts, scopes, table, spool, visuals, radio");
+          default: throw new Error("'what' must be one of contracts, scopes, table, spool, visuals, radio, gate, cores, pty, notes, protos");
         }
       },
     },
@@ -855,7 +947,9 @@ async function startServer(): Promise<void> {
       version: '0.1.0',
       instructions:
         'Tools for the SHIT v6.9 ($#!¤) wire protocol and the AX Looking Glass server. Rows end with ¤, columns split on #, spaces are written ·. ' +
-        'Use shit_validate before sending frames, ax_read to inspect state, ax_dispatch to change agent scopes/throttles/table state, and ax_radio_send to talk on the radio bus. Spec: GET /SPEC.txt.',
+        'Use shit_validate before sending frames, ax_read to inspect state, ax_dispatch to change agent scopes/throttles/table state, ax_radio_send to talk on the radio bus, ' +
+        'and ax_capability for JIT cores, ConPTY shells, notes and proto chains. Code execution and shells need an armed preflight gate (preflight#...#steps:N), ' +
+        'which a human operator normally arms from the /d/gate console. Spec: GET /SPEC.txt.',
     },
     mcpTools,
     (name, _args, ok) => radioRecord('mcp', `mcp_call#${packShitCell(name)}#${ok ? 'ok' : 'err'}¤`)
@@ -882,15 +976,17 @@ async function startServer(): Promise<void> {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`AX Looking Glass listening on http://0.0.0.0:${PORT}`);
-    console.log(`  root site      http://localhost:${PORT}/`);
-    console.log(`  param monitor  http://localhost:${PORT}${APP_BASE}`);
-    console.log(`  ENDO/EXO radio ws://127.0.0.1:${RADIO_PORT}`);
-    console.log(`  MCP endpoint   http://localhost:${PORT}/mcp`);
+  app.listen(PORT, HOST, () => {
+    const shown = HOST === '0.0.0.0' || HOST === '::' ? 'localhost' : HOST.includes(':') ? `[${HOST}]` : HOST;
+    const base = `http://${shown}:${PORT}`;
+    console.log(`AX Looking Glass listening on ${HOST}:${PORT}`);
+    console.log(`  root site      ${base}/`);
+    console.log(`  param monitor  ${base}${APP_BASE}`);
+    console.log(`  ENDO/EXO radio ws://${shown}:${RADIO_PORT}`);
+    console.log(`  MCP endpoint   ${base}/mcp`);
     if (process.env.AX_OPEN === '1') {
-      openInBrowser(`http://localhost:${PORT}/`);
-      openInBrowser(`http://localhost:${PORT}${APP_BASE}`);
+      openInBrowser(`${base}/`);
+      openInBrowser(`${base}${APP_BASE}`);
     }
   });
 }

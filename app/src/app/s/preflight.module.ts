@@ -1,7 +1,7 @@
 // S-PLANE: Pre-Flight Comprehension Gate & Sovereign Preempt
 import { Component, computed, effect, signal, viewChild } from '@angular/core';
 import { AimcpSkeletonComponent } from './module-skeleton.component';
-import { packShitCell } from '../o/shit-pack.util';
+import { packShitCell, unpackShitCell } from '../o/shit-pack.util';
 
 @Component({
   selector: 'app-preflight-module',
@@ -18,6 +18,9 @@ import { packShitCell } from '../o/shit-pack.util';
         >
           <span class="font-semibold">
             {{ gateArmed() ? 'Gate Armed · Execution & Prose Unlocked' : 'Gate Locked · Awaiting 1-Line Triad Echo' }}
+            @if (gateStatus()) {
+              <span class="font-mono font-normal opacity-80"> · {{ gateStatus() }}</span>
+            }
           </span>
           <span
             class="font-mono font-semibold tabular-nums"
@@ -140,6 +143,7 @@ export class PreflightModuleComponent {
   readonly pCell = signal<string>('sync');
   readonly stepCount = signal<number>(2);
   readonly gateArmed = signal<boolean>(false);
+  readonly gateStatus = signal<string>('');
 
   readonly vetoTarget = signal<string>('all');
   readonly vetoReason = signal<string>('sovereign_preempt');
@@ -159,12 +163,26 @@ export class PreflightModuleComponent {
   readonly triadBytes = computed(() => new TextEncoder().encode(this.compiledFrame()).byteLength);
 
   constructor() {
+    // The server owns the gate: armed, budget spent, expired, vetoed and offline all come back as frames.
     effect(() => {
       const raw = this.skel().store.rawWireText();
-      if (raw.includes('PREFLIGHT_ARMED')) {
-        this.gateArmed.set(true);
-      } else if (raw.includes('HALT#') || raw.includes('fucked#')) {
-        this.gateArmed.set(false);
+      for (const row of raw.split('¤')) {
+        const cells = row.split('#');
+        if (cells[0] === 'PREFLIGHT_ARMED') {
+          this.gateArmed.set(true);
+          this.gateStatus.set(`${cells[1]} · ${cells[3]?.replace('=', ' ')} · ttl ${cells[4]?.split('=')[1] ?? '?'} s`);
+        } else if (cells[0] === 'HALT' && cells[1] === 'fucked') {
+          this.gateArmed.set(false);
+          this.gateStatus.set(`vetoed ${cells[3]} · ${cells[5]} · ${cells[6]}`);
+        } else if (cells[0] === 'HALT' && cells[1] === 'DISARMED') {
+          this.gateArmed.set(false);
+          this.gateStatus.set(`${cells[2]} disarmed: ${cells[3]?.replace(/_/g, ' ')}`);
+        } else if (cells[0] === 'ctl' && cells[2] === 'HALT' && /PREFLIGHT_(REQUIRED|EXPIRED)|OFFLINE/.test(cells[3] ?? '')) {
+          if (cells[3] !== 'PREFLIGHT_REQUIRED' || this.gateArmed()) this.gateArmed.set(false);
+          this.gateStatus.set(`${cells[3]?.toLowerCase().replace(/_/g, ' ')} (${cells[4] ?? ''})`);
+        } else if (cells[0] === 'ctl' && cells[2] === 'REJECT') {
+          this.gateStatus.set(`rejected: ${cells.slice(3).map(unpackShitCell).join(' ')}`);
+        }
       }
     });
   }
@@ -172,10 +190,7 @@ export class PreflightModuleComponent {
   armGate(): void {
     if (this.triadBytes() > 256) return;
     this.reqSeq++;
-    const args = this.compiledArgs();
-    if (this.skel().dispatchVerb('preflight', args)) {
-      this.gateArmed.set(true);
-    }
+    this.skel().dispatchVerb('preflight', this.compiledArgs());
   }
 
   fireSovereignVeto(): void {
@@ -184,6 +199,5 @@ export class PreflightModuleComponent {
     const reason = packShitCell(this.vetoReason().trim() || 'sovereign_preempt');
     const sig = this.vetoSigHex().trim() || '0'.repeat(128);
     this.skel().dispatchVerb('fuck', `${reqId}#${target}#${reason}#sig=${sig}`);
-    this.gateArmed.set(false);
   }
 }

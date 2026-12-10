@@ -11,10 +11,10 @@ $shit#ver#!6.9¤$shit#name#!Shorthand·Implicative·Text¤$shit#boot#!1¤$shit#d
 - Visible space: `·` (`U+00B7`). Physical CR/LF are inert. Single-pass `%XX` escapes only. Zero `~` delimiters, zero `\` escapes.
 
 ## Instant Tooling
-- PowerShell CLI (Win/PS7): `irm https://shit.r21d.com/install.ps1 | iex` or `cli/shit.ps1` (`enc|dec|json|unjson|xml|unxml|tab|csv|sanitize|boot|ver`).
+- PowerShell CLI (Win/PS7): `irm https://shit.r21d.com/install.ps1 | iex` or `cli/shit.ps1` (`enc|dec|json|unjson|xml|unxml|tab|csv|sanitize|boot|check|…`; run without arguments for the full list).
 - Spoolable SHITSTORM Servers (`$shit#codec#storm#!6.9¤`): `server/go/` (Go, zero deps, stdio/`-listen`/`-root`) and `server/` (C# NativeAOT).
 - MCP JSON-RPC 2.0 <-> SHITSTORM Bridge: `python bridge/shit_mcp_bridge.py --expose-mcp --cmd "<shitserver>"` or `--wrap-mcp --cmd "<mcp>"`.
-- AX Looking Glass MCP (Streamable HTTP): `cd app; npm run dev`, then `claude mcp add --transport http shit http://localhost:3472/mcp`. Tools: `shit_validate`, `shit_sanitize`, `shit_transform`, `shit_conformance`, `ax_dispatch`, `ax_radio_send`, `ax_read`. Calls show live in the `/d/` monitor.
+- AX Looking Glass MCP (Streamable HTTP): `cd app; npm run dev`, then `claude mcp add --transport http shit http://localhost:3472/mcp`. Tools: `shit_validate`, `shit_sanitize`, `shit_transform`, `shit_conformance`, `ax_dispatch`, `ax_radio_send`, `ax_capability` (JIT cores, ConPTY, notes, proto chains), `ax_read`. Calls show live in the `/d/` monitor. Code execution and shells need an armed preflight gate (`/d/gate`). Binds 127.0.0.1 unless `HOST` is set.
 - Conformance Gate: `conformance/run_conformance.ps1` against `conformance/vectors.json` + `conformance/storm_vectors.json`.
 
 ## Attribution

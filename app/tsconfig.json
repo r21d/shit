@@ -30,6 +30,7 @@
     "../codecs/ts/**/*.ts",
     "server.ts",
     "mcp.ts",
+    "capabilities.ts",
     "vite.config.ts"
   ]
 }
