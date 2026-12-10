@@ -1,6 +1,7 @@
 import {
   decodeKv,
   decodeTab,
+  decode_addr,
   decode_frame,
   encode_frame_bytes,
   escape_cell,
@@ -470,6 +471,14 @@ export function runConformanceSuite(
       const got = res.rows[0].cells.map((c) => c.value);
       if (JSON.stringify(got) !== JSON.stringify(ad.expected_cells)) {
         throw new Error(`Cell mismatch: ${JSON.stringify(got)}`);
+      }
+      if (Array.isArray(ad.expected_segments)) {
+        const lastAddr = [...got].reverse().find((c) => c.startsWith('$!'));
+        const segs = lastAddr ? decode_addr(lastAddr, true) : [];
+        if (JSON.stringify(segs) !== JSON.stringify(ad.expected_segments)) {
+          throw new Error(`Segment mismatch: ${JSON.stringify(segs)}`);
+        }
+        return `${got.length} cells, ${segs.length} segments with $!...#! preserved`;
       }
       return `${got.length} cells with $!...#! preserved`;
     });
