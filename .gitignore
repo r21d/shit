@@ -13,6 +13,7 @@ Thumbs.db
 .studio/
 .playwright-cli/
 .aistudio/
+.ax_state/
 public/assets/aistudio/
 metadata.json
 package.json
