@@ -12,6 +12,8 @@ import json
 import shlex
 import subprocess
 import sys
+import urllib.error
+import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -211,27 +213,79 @@ class ShitToMcpBridge:
             self.proc.wait(timeout=3)
 
 
-class McpToShitBridge:
-    """Mode B: Wraps an existing MCP JSON-RPC 2.0 server and exposes it as SHITSTORM v6.9."""
+class McpError(Exception):
+    """The wrapped server could not be reached or did not answer the request."""
 
-    def __init__(self, cmd: str) -> None:
-        self.proc = subprocess.Popen(
-            _split_cmd(cmd),
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=sys.stderr,
-        )
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+class McpToShitBridge:
+    """Mode B: Wraps an existing MCP JSON-RPC 2.0 server (stdio command or Streamable HTTP URL) as SHITSTORM v6.9."""
+
+    def __init__(self, cmd: str = "", url: str = "", headers: Optional[Dict[str, str]] = None) -> None:
+        if url and not url.lower().startswith(("http://", "https://")):
+            raise ValueError("--url must start with http:// or https://")
+        self.url = url
+        self.headers = dict(headers or {})
+        self.proc: Optional[subprocess.Popen[bytes]] = None
+        if not url:
+            self.proc = subprocess.Popen(
+                _split_cmd(cmd),
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=sys.stderr,
+            )
         self._rpc_id = 0
         self.sym_by_id: Dict[int, str] = {}
         self.sym_by_name: Dict[str, int] = {}
+        self.schemas: Dict[str, Dict[str, Any]] = {}
+
+    def _post(self, payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """One Streamable HTTP exchange. The reply is plain JSON or a server-sent event stream."""
+        headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream", **self.headers}
+        request = urllib.request.Request(self.url, data=json.dumps(payload, separators=(",", ":")).encode("utf-8"), headers=headers, method="POST")
+        try:
+            with urllib.request.urlopen(request, timeout=120) as response:
+                session = response.headers.get("Mcp-Session-Id")
+                if session:
+                    self.headers["Mcp-Session-Id"] = session
+                if "id" not in payload:
+                    return None
+                if response.headers.get_content_type() != "text/event-stream":
+                    return json.loads(response.read().decode("utf-8"))
+                data: List[str] = []
+                for raw in response:
+                    line = raw.decode("utf-8").rstrip("\r\n")
+                    if line.startswith("data:"):
+                        data.append(line[5:].lstrip())
+                    elif not line and data:
+                        message = json.loads("\n".join(data))
+                        data = []
+                        if message.get("id") == payload["id"]:
+                            return message
+                raise McpError("502", "event stream ended without a reply")
+        except urllib.error.HTTPError as error:
+            raise McpError(str(error.code), f"HTTP {error.code} {error.reason}") from None
+        except (urllib.error.URLError, OSError, ValueError) as error:
+            raise McpError("502", str(getattr(error, "reason", error))) from None
+
+    def _send(self, payload: Dict[str, Any]) -> None:
+        assert self.proc is not None and self.proc.stdin is not None
+        self.proc.stdin.write((json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8"))
+        self.proc.stdin.flush()
 
     def _call_mcp(self, method: str, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-        assert self.proc.stdin is not None and self.proc.stdout is not None
         self._rpc_id += 1
         rid = self._rpc_id
         payload = {"jsonrpc": "2.0", "id": rid, "method": method, "params": params or {}}
-        self.proc.stdin.write((json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8"))
-        self.proc.stdin.flush()
+        if self.url:
+            reply = self._post(payload)
+            assert reply is not None
+            return reply
+        self._send(payload)
+        assert self.proc is not None and self.proc.stdout is not None
         while True:
             raw = self.proc.stdout.readline()
             if not raw:
@@ -240,15 +294,59 @@ class McpToShitBridge:
             if msg.get("id") == rid:
                 return msg
 
+    def _typed_args(self, tool: str, pairs: List[str]) -> Dict[str, Any]:
+        """key=value cells are text on the wire; give each the type the tool's input schema declares."""
+        props = self.schemas.get(tool, {})
+        args: Dict[str, Any] = {}
+        for pair in pairs:
+            if "=" not in pair:
+                continue
+            key, value = pair.split("=", 1)
+            spec = props.get(key) or {}
+            kind = spec.get("type")
+            if kind == "array":
+                items = (spec.get("items") or {}).get("type")
+                args.setdefault(key, []).append(self._typed(key, items, value))
+            else:
+                args[key] = self._typed(key, kind, value)
+        return args
+
+    @staticmethod
+    def _typed(key: str, kind: Any, value: str) -> Any:
+        kinds = kind if isinstance(kind, list) else [kind]
+        if "string" in kinds or kinds == [None]:
+            return value
+        if "boolean" in kinds and value in ("1", "0", "true", "false"):
+            return value in ("1", "true")
+        if "null" in kinds and value == "null":
+            return None
+        if "integer" in kinds or "number" in kinds:
+            try:
+                return int(value)
+            except ValueError:
+                if "number" in kinds:
+                    try:
+                        number = float(value)
+                    except ValueError:
+                        number = float("nan")
+                    if number - number == 0:
+                        return number
+        expected = "/".join(str(k) for k in kinds)
+        raise ValueError(f"argument {key} must be {expected}" + (": send it in an @BYTES! JSON cell" if "object" in kinds else ""))
+
     def send_handshake(self) -> str:
         init_res = self._call_mcp("initialize", {
             "protocolVersion": "2024-11-05",
             "capabilities": {},
             "clientInfo": {"name": "shit-mcp-bridge", "version": shit_codec.VERSION},
         })
-        assert self.proc.stdin is not None
-        self.proc.stdin.write(b'{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
-        self.proc.stdin.flush()
+        if self.url:
+            negotiated = init_res.get("result", {}).get("protocolVersion")
+            if negotiated:
+                self.headers["MCP-Protocol-Version"] = str(negotiated)
+            self._post({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        else:
+            self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
 
         tools_res = self._call_mcp("tools/list").get("result", {}).get("tools", [])
         server_info = init_res.get("result", {}).get("serverInfo", {})
@@ -267,9 +365,40 @@ class McpToShitBridge:
         parts.append(shit_codec.encode_row(0, ["hello", sname, sver, "stream", "sub", "cancel"]))
         for idx, t in enumerate(tools_res):
             tname = str(t.get("name", f"tool_{idx}"))
-            props = list((t.get("inputSchema") or {}).get("properties", {}).keys())
+            self.schemas[tname] = (t.get("inputSchema") or {}).get("properties") or {}
+            props = list(self.schemas[tname].keys())
             parts.append(shit_codec.encode_row(0, ["cap", "tool", str(idx), tname, *props]))
         return "".join(parts)
+
+    def _run_call(self, row: Any) -> List[str]:
+        cid = row.cells[1].value
+        target = row.cells[2].value
+        if target.isdigit() and int(target) in self.sym_by_id:
+            target = self.sym_by_id[int(target)]
+
+        def failed(code: str, message: str) -> List[str]:
+            return [shit_codec.encode_row(0, ["err", cid, code, message])]
+
+        try:
+            if len(row.cells) >= 4 and row.cells[3].is_opaque and row.cells[3].raw_bytes is not None:
+                args: Dict[str, Any] = shit_codec.decode_json(row.cells[3].raw_bytes, strict=False)
+            else:
+                args = self._typed_args(target, [c.value for c in row.cells[3:]])
+            mcp_res = self._call_mcp("tools/call", {"name": target, "arguments": args})
+        except McpError as error:
+            return failed(error.code, str(error))
+        except ValueError as error:
+            return failed("400", str(error))
+        if "error" in mcp_res:
+            err = mcp_res["error"]
+            return failed(str(err.get("code", "ERR")), str(err.get("message", "error")))
+        result = mcp_res.get("result", {})
+        content = result.get("content", [])
+        txt = "\n".join(str(b.get("text", "")) for b in content if isinstance(b, dict))
+        # MCP reports a tool's own failure inside a successful response.
+        if result.get("isError"):
+            return failed("TOOL", txt or "tool failed")
+        return [shit_codec.encode_row(0, ["chunk", cid, "0", txt]), shit_codec.encode_row(0, ["ok", cid, "done"])]
 
     def run_stdio(self) -> None:
         try:
@@ -286,36 +415,18 @@ class McpToShitBridge:
                         continue
                     verb = row.cells[0].value
                     if verb == "ping" and len(row.cells) >= 2:
-                        _ = self._call_mcp("ping")
-                        out_parts.append(shit_codec.encode_row(0, ["pong", row.cells[1].value]))
+                        try:
+                            _ = self._call_mcp("ping")
+                            out_parts.append(shit_codec.encode_row(0, ["pong", row.cells[1].value]))
+                        except McpError as error:
+                            out_parts.append(shit_codec.encode_row(0, ["err", row.cells[1].value, error.code, str(error)]))
                     elif verb == "call" and len(row.cells) >= 3:
-                        cid = row.cells[1].value
-                        target = row.cells[2].value
-                        if target.isdigit() and int(target) in self.sym_by_id:
-                            target = self.sym_by_id[int(target)]
-                        args: Dict[str, Any] = {}
-                        if len(row.cells) >= 4:
-                            if row.cells[3].is_opaque and row.cells[3].raw_bytes is not None:
-                                args = shit_codec.decode_json(row.cells[3].raw_bytes, strict=False)
-                            else:
-                                for c in row.cells[3:]:
-                                    if "=" in c.value:
-                                        k, v = c.value.split("=", 1)
-                                        args[k] = v
-                        mcp_res = self._call_mcp("tools/call", {"name": target, "arguments": args})
-                        if "error" in mcp_res:
-                            err = mcp_res["error"]
-                            out_parts.append(shit_codec.encode_row(0, ["err", cid, str(err.get("code", "ERR")), str(err.get("message", "error"))]))
-                        else:
-                            content = mcp_res.get("result", {}).get("content", [])
-                            txt = "\n".join(str(b.get("text", "")) for b in content if isinstance(b, dict))
-                            out_parts.append(shit_codec.encode_row(0, ["chunk", cid, "0", txt]))
-                            out_parts.append(shit_codec.encode_row(0, ["ok", cid, "done"]))
+                        out_parts.extend(self._run_call(row))
                 if out_parts:
                     sys.stdout.write("".join(out_parts) + "\n")
                     sys.stdout.flush()
         finally:
-            if self.proc.poll() is None:
+            if self.proc is not None and self.proc.poll() is None:
                 self.proc.terminate()
                 self.proc.wait(timeout=3)
 
@@ -370,8 +481,13 @@ def main() -> int:
     parser.add_argument("--expose-mcp", action="store_true", help="Expose SHITSTORM server as MCP JSON-RPC 2.0")
     parser.add_argument("--wrap-mcp", action="store_true", help="Wrap MCP JSON-RPC 2.0 server as SHITSTORM v6.9")
     parser.add_argument("--cmd", type=str, default="", help="Subprocess command to spawn")
+    parser.add_argument("--url", type=str, default="", help="With --wrap-mcp: Streamable HTTP MCP endpoint instead of --cmd")
+    parser.add_argument("--header", action="append", default=[], help="With --url: extra request header 'Name: value' (repeatable)")
     parser.add_argument("--self-test", action="store_true", help="Run built-in MCP <-> shitserver round-trip test")
     args = parser.parse_args()
+    # The wire is UTF-8; a Windows pipe would otherwise use the ANSI code page and mangle the sigils.
+    for stream in (sys.stdin, sys.stdout):
+        stream.reconfigure(encoding="utf-8")
 
     if args.self_test:
         return run_self_test()
@@ -381,9 +497,10 @@ def main() -> int:
         ShitToMcpBridge(args.cmd).run_stdio()
         return 0
     if args.wrap_mcp:
-        if not args.cmd:
-            parser.error("--wrap-mcp requires --cmd")
-        McpToShitBridge(args.cmd).run_stdio()
+        if bool(args.cmd) == bool(args.url):
+            parser.error("--wrap-mcp requires exactly one of --cmd or --url")
+        headers = {name.strip(): value.strip() for name, _, value in (h.partition(":") for h in args.header)}
+        McpToShitBridge(args.cmd, args.url, headers).run_stdio()
         return 0
     parser.print_help()
     return 1
