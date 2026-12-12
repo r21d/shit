@@ -11,7 +11,8 @@ $shit#ver#!6.9¤$shit#name#!Shorthand·Implicative·Text¤$shit#boot#!1¤$shit#d
 - Visible space: `·` (`U+00B7`). Physical CR/LF are inert. Single-pass `%XX` escapes only. Zero `~` delimiters, zero `\` escapes.
 
 ## Instant Tooling
-- PowerShell CLI (Win/PS7): `irm https://shit.r21d.com/install.ps1 | iex` or `cli/shit.ps1` (`enc|dec|json|unjson|xml|unxml|tab|csv|sanitize|boot|ver`).
+- PowerShell CLI (Win/PS7): `irm https://shit.r21d.com/install.ps1 | iex` or `cli/shit.ps1` (`enc|dec|json|unjson|xml|unxml|tab|csv|sanitize|boot`).
+- Shit mode (opt-in): `shit mode on|off|status` lets a pasted `$shit#`/`$#!` frame run on Enter in PowerShell. It edits the user's profile and frames execute; only turn it on when the user asks.
 - Spoolable SHITSTORM Servers (`$shit#codec#storm#!6.9¤`): `server/go/` (Go, zero deps, stdio/`-listen`/`-root`) and `server/` (C# NativeAOT).
 - MCP JSON-RPC 2.0 <-> SHITSTORM Bridge: `python bridge/shit_mcp_bridge.py --expose-mcp --cmd "<shitserver>"` or `--wrap-mcp --cmd "<mcp>"` / `--wrap-mcp --url http://host/mcp`.
 - Console: `shithead/` (MCP + raw SHIT, one HTML file). Stage one for your own server without a browser: `node shithead/stage.mjs` (see `shithead/HOWTO.shit`).
