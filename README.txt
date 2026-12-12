@@ -6,6 +6,7 @@ SHORTHAND IMPLICATIVE TEXT (SHIT / $#!¤) v6.9
 
 Canonical: https://shit.r21d.com/
 Install (PowerShell): irm https://shit.r21d.com/install.ps1 | iex
+Shit mode (opt-in, off by default): "shit mode on" lets a pasted frame run on Enter; "shit mode off" undoes it. With SHIT_URL set, codec#storm frames are sent to that server; other frames run locally, with your rights, so read before you press Enter.
 Copyright (c) 2026 r21d. All rights reserved.
 License: Apache License, Version 2.0 (see LICENSE, NOTICE, TRADEMARKS.txt)
 Encoding: UTF-8, no BOM, plain text (no Markdown # headings or code fences)
