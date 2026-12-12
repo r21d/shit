@@ -19,3 +19,6 @@ package.json
 package-lock.json
 bun.lock
 vite.config.js
+
+# SHITSTORM example ledger
+examples/shitstorm/*.db
