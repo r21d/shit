@@ -8,7 +8,10 @@
 <h1>SHITHEAD</h1>
 <p>Unstyled MCP and SHIT console. Shows the parameters an agent would send, sends them, and prints every request and reply raw. Serve it from the same origin as the endpoint (browsers block cross-origin calls to servers without CORS).</p>
 
+<p id="preset" hidden>Fields were filled in from a preset (see HOWTO.shit beside this page). Nothing has been sent; check the URLs and values before you press a button.</p>
+
 <h2>Endpoint</h2>
+<p id="nomcp" hidden>This server has no MCP endpoint at that URL (it may speak SHIT only, like examples/shitstorm), so the MCP buttons are off. Use Raw SHIT frame below.</p>
 <p>
 <label>MCP URL <input id="url" size="48" value="/mcp"></label>
 <button id="init">initialize</button>
@@ -28,6 +31,7 @@
 <h2>Raw SHIT frame</h2>
 <p>
 <label>Route <select id="route">
+<option>/shit</option>
 <option>/api/ax/validate</option>
 <option>/api/ax/sanitize</option>
 <option>/api/ax/dispatch</option>
@@ -96,6 +100,7 @@ $('list').onclick = async function () {
     o.textContent = t.name;
     $('tool').appendChild(o);
   });
+  if (tools.some(function (t) { return t.name === wantedTool; })) $('tool').value = wantedTool;
   showTool();
 };
 
@@ -119,6 +124,35 @@ $('send').onclick = async function () {
 };
 
 $('clear').onclick = function () { $('log').textContent = ''; };
+
+// A 404 means there is no MCP endpoint here; a real one answers a plain GET with something else (usually 405).
+async function probeMcp() {
+  var absent = false;
+  try { absent = (await fetch($('url').value)).status === 404; } catch (e) { /* unreachable: leave the buttons on */ }
+  $('nomcp').hidden = !absent;
+  ['init', 'list', 'call'].forEach(function (id) { $(id).disabled = absent; });
+}
+$('url').onchange = probeMcp;
+
+// Settings from the link (#mcp=...&route=...) or baked in by stage.mjs. They only fill fields: nothing is sent.
+var preset = "";
+var wantedTool = '';
+(function () {
+  var settings = new URLSearchParams(location.hash.slice(1) || preset);
+  var fields = { mcp: 'url', wire: 'wire', args: 'args' };
+  Object.keys(fields).forEach(function (key) {
+    if (settings.has(key)) $(fields[key]).value = settings.get(key);
+  });
+  if (settings.has('route')) {
+    var option = document.createElement('option');
+    option.textContent = settings.get('route');
+    $('route').insertBefore(option, $('route').firstChild);
+    $('route').selectedIndex = 0;
+  }
+  wantedTool = settings.get('tool') || '';
+  $('preset').hidden = !['mcp', 'route', 'tool', 'args', 'wire'].some(function (key) { return settings.has(key); });
+})();
+probeMcp();
 </script>
 </body>
 </html>

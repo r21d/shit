@@ -1137,7 +1137,7 @@ function M.run_wire(wire)
     elseif c1 ~= "call" and (c2 == "lua" or sub(c2, 1, 4) == "lua:") then
       out[#out + 1] = eval_chunk(c1, c3)
     elseif has_lua_hdr and #c == 1 then
-      out[#out + 1] = eval_chunk(tostring(idx), c1)
+      out[#out + 1] = eval_chunk(#roots == 1 and "lua" or tostring(idx), c1)
     else
       out[#out + 1] = "err#" .. M.escape_cell(c2) .. "#verb#" .. M.escape_cell("expected call#<id>#lua.exec#<code>") .. ROWD
     end

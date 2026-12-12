@@ -1,10 +1,13 @@
 $shit#ver#!6.9¤$shit#name#!SHITSTORM·work·order·ledger¤
-what#a·shared·work·order·list·for·people·and·agents,·spoken·only·in·SHIT¤
+what#a·shared·work·order·list·for·people·and·agents,·spoken·in·SHIT,·with·an·MCP·door·for·agents·that·need·one¤
 needs#Node·24·or·newer,·no·packages¤
 start#node·examples/shitstorm/server.ts¤
 test#node·--test·examples/shitstorm/test.ts¤
 send¤
 #http#POST·http://127.0.0.1:8748/shit·with·the·rows·as·the·body¤
+#console#open·http://127.0.0.1:8748/·in·a·browser¤
+#mcp#POST·http://127.0.0.1:8748/mcp·Streamable·HTTP,·results·are·SHIT·text¤
+#mcp·client#claude·mcp·add·--transport·http·shit-ledger·http://127.0.0.1:8748/mcp¤
 #websocket#ws://127.0.0.1:8748/shit·one·request·per·message¤
 #powershell·7#Invoke-RestMethod·-Uri·http://127.0.0.1:8748/shit·-Method·Post·-ContentType·'text/plain;·charset=utf-8'·-Body·'call%23r2%23wo_list%A4'¤
 reply#ok%23req·then·one·@BYTES%21·cell·per·order,·each·holding·field%23value·rows¤

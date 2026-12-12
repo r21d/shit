@@ -1,14 +1,19 @@
-// SHITSTORM over HTTP (POST /shit) and WebSocket (/shit), local machine only. Node 24, no dependencies.
+// SHITSTORM over HTTP (POST /shit) and WebSocket (/shit), plus MCP (POST /mcp) for agents that only speak
+// that. Local machine only. Node 24, no dependencies.
 //   node examples/shitstorm/server.ts
 // Copyright 2026 r21d. Apache-2.0, see LICENSE and NOTICE.
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { fileURLToPath } from "node:url";
 import type { Duplex } from "node:stream";
 import { Ledger } from "./ledger.ts";
+import { handleMcp } from "./mcp.ts";
 import { handleStorm, MAX_REQUEST_BYTES, type Tool } from "./storm.ts";
 
 const WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+/** The console in shithead/, served here so that its requests are same-origin. It is the only file served. */
+const CONSOLE_PAGE = new URL("../../shithead/index.html", import.meta.url);
 
 /**
  * Loopback binding alone does not stop web pages: a browser on this machine can reach 127.0.0.1.
@@ -23,9 +28,9 @@ function allowed(request: IncomingMessage, port: number, origins: ReadonlySet<st
   return origin === undefined || hosts.some(host => origin === `http://${host}`) || origins.has(origin);
 }
 
-function reply(response: ServerResponse, status: number, body: string, origin?: string): void {
+function reply(response: ServerResponse, status: number, body: string, origin?: string, type = "text/plain"): void {
   response.writeHead(status, {
-    "content-type": "text/plain; charset=utf-8",
+    "content-type": `${type}; charset=utf-8`,
     "x-content-type-options": "nosniff",
     "cache-control": "no-store",
     ...(origin ? { "access-control-allow-origin": origin, "vary": "origin" } : {}),
@@ -38,14 +43,20 @@ function serveHttp(request: IncomingMessage, response: ServerResponse, tools: To
     return reply(response, 403, "");
   }
   const origin = request.headers.origin;
-  if (request.url !== "/shit") {
+  if (request.url?.split("?")[0] === "/" && request.method === "GET") {
+    response.writeHead(200, { "content-type": "text/html; charset=utf-8", "x-content-type-options": "nosniff", "x-frame-options": "DENY", "cache-control": "no-store" });
+    response.end(readFileSync(CONSOLE_PAGE));
+    return;
+  }
+  const mcp = request.url === "/mcp";
+  if (request.url !== "/shit" && !mcp) {
     return reply(response, 404, "", origin);
   }
   if (request.method === "OPTIONS") {
     response.writeHead(204, {
       ...(origin ? { "access-control-allow-origin": origin, "vary": "origin" } : {}),
       "access-control-allow-methods": "POST",
-      "access-control-allow-headers": "content-type",
+      "access-control-allow-headers": "content-type, mcp-protocol-version, mcp-session-id",
     });
     response.end();
     return;
@@ -65,7 +76,12 @@ function serveHttp(request: IncomingMessage, response: ServerResponse, tools: To
     if (size > MAX_REQUEST_BYTES) {
       return reply(response, 413, "", origin);
     }
-    reply(response, 200, handleStorm(Buffer.concat(chunks).toString("utf8"), tools), origin);
+    const body = Buffer.concat(chunks).toString("utf8");
+    if (!mcp) {
+      return reply(response, 200, handleStorm(body, tools), origin);
+    }
+    const answer = handleMcp(body, tools);
+    reply(response, answer === undefined ? 202 : 200, answer ?? "", origin, "application/json");
   });
 }
 
@@ -190,5 +206,5 @@ if (import.meta.main) {
     database: process.env.SHIT_DB ?? fileURLToPath(new URL("./ledger.db", import.meta.url)),
     origins: process.env.SHIT_ORIGINS?.split(",").filter(Boolean),
   });
-  console.log(`shit-ledger on http://127.0.0.1:${port}/shit and ws://127.0.0.1:${port}/shit`);
+  console.log(`shit-ledger on http://127.0.0.1:${port}/shit and ws://127.0.0.1:${port}/shit (MCP at /mcp, console at http://127.0.0.1:${port}/)`);
 }

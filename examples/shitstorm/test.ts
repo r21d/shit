@@ -1,9 +1,11 @@
 // node --test examples/shitstorm/test.ts
 // Copyright 2026 r21d. Apache-2.0, see LICENSE and NOTICE.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { request } from "node:http";
 import { after, before, describe, test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { parse_stream } from "../../codecs/ts/shitCodec.ts";
 import { startServer } from "./server.ts";
 
@@ -105,6 +107,33 @@ describe("transport", () => {
     ]), [200, 200, 403, 403, 403]);
   });
 
+  test("serves the console page and nothing else from disk", async () => {
+    const base = `http://127.0.0.1:${running.port}`;
+    const page = await fetch(`${base}/`);
+    assert.match(await page.text(), /SHITHEAD/);
+    assert.deepStrictEqual([page.status, (await fetch(`${base}/mcp`)).status, (await fetch(`${base}/ledger.db`)).status], [200, 405, 404]);
+  });
+
+  test("MCP clients reach the same tools and get SHIT back", async () => {
+    const mcp = async (method: string, params?: object, id: number | undefined = 1): Promise<any> => {
+      const response = await fetch(`http://127.0.0.1:${running.port}/mcp`, { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id, method, params }) });
+      const text = await response.text();
+      return text ? JSON.parse(text) : response.status;
+    };
+    assert.equal((await mcp("initialize", { protocolVersion: "2025-03-26" })).result.protocolVersion, "2025-03-26");
+    const note = await fetch(`http://127.0.0.1:${running.port}/mcp`, { method: "POST", body: '{"jsonrpc":"2.0","method":"notifications/initialized"}' });
+    assert.equal(note.status, 202);
+    assert.deepStrictEqual((await mcp("tools/list")).result.tools.map((t: { name: string }) => t.name), ["wo_create", "wo_list", "wo_claim", "wo_update", "wo_graph"]);
+
+    const made = (await mcp("tools/call", { name: "wo_create", arguments: { actor: "a", title: "via·mcp#x", blocked_by: [] } })).result;
+    assert.equal(made.isError, false);
+    assert.equal(parse_stream(made.content[0].text, true).rows[0].cells[0].value, "ok");
+    const bad = (await mcp("tools/call", { name: "wo_claim", arguments: { actor: "a", id: "wo_nope" } })).result;
+    assert.equal(bad.isError, true);
+    assert.equal((await mcp("tools/call", { name: "wo_list", arguments: { status: {} } })).result.isError, true);
+    assert.equal((await mcp("nope")).error.code, -32601);
+  });
+
   test("websocket answers the same rows", async () => {
     const socket = new WebSocket(`ws://127.0.0.1:${running.port}/shit`);
     await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
@@ -117,4 +146,12 @@ describe("transport", () => {
     assert.equal(parse_stream(await answer(`ping#${"x".repeat(300)}¤`), true).rows[0].cells[1].value.length, 300);
     socket.close();
   });
+});
+
+test("a head can be staged from the command line", () => {
+  const script = fileURLToPath(new URL("../../shithead/stage.mjs", import.meta.url));
+  const printed = execFileSync(process.execPath, [script, "mcp=https://my.example/mcp", "wire=call#r1#wo_list¤"], { encoding: "utf8" }).trim();
+  const settings = new URLSearchParams(printed.slice(1));
+  assert.deepStrictEqual([settings.get("mcp"), settings.get("wire")], ["https://my.example/mcp", "call#r1#wo_list¤"]);
+  assert.throws(() => execFileSync(process.execPath, [script, "bogus=1"], { stdio: "pipe" }));
 });

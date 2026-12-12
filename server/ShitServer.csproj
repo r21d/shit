@@ -15,6 +15,10 @@
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
   </PropertyGroup>
   <ItemGroup>
+    <!-- SDKs can bundle an ILCompiler below 8.0.33, which GHSA-p3jp-9v83-76w9 (Brotli, high) flags. Only the net8.0 entry is used here. -->
+    <KnownILCompilerPack Update="Microsoft.DotNet.ILCompiler" ILCompilerPackVersion="8.0.34" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../codecs/csharp/R21D.Shit.csproj" />
   </ItemGroup>
 </Project>
