@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SHITHEAD</title>
+</head>
+<body>
+<h1>SHITHEAD</h1>
+<p>Unstyled MCP and SHIT console. Shows the parameters an agent would send, sends them, and prints every request and reply raw. Serve it from the same origin as the endpoint (browsers block cross-origin calls to servers without CORS).</p>
+
+<h2>Endpoint</h2>
+<p>
+<label>MCP URL <input id="url" size="48" value="/mcp"></label>
+<button id="init">initialize</button>
+<button id="list">tools/list</button>
+</p>
+
+<h2>Tool call</h2>
+<p>
+<label>Tool <select id="tool"></select></label>
+<button id="call">tools/call</button>
+</p>
+<p id="desc"></p>
+<p><label>Arguments (JSON)<br><textarea id="args" rows="8" cols="70">{}</textarea></label></p>
+<p>Input schema:</p>
+<pre id="schema"></pre>
+
+<h2>Raw SHIT frame</h2>
+<p>
+<label>Route <select id="route">
+<option>/api/ax/validate</option>
+<option>/api/ax/sanitize</option>
+<option>/api/ax/dispatch</option>
+</select></label>
+</p>
+<p><label>Wire<br><textarea id="wire" rows="3" cols="70">$shit#ver#!6.9¤$shit#codec#storm#!6.9¤ping#1¤</textarea></label></p>
+<p><button id="send">POST text</button></p>
+
+<h2>Log</h2>
+<p><button id="clear">clear</button></p>
+<pre id="log"></pre>
+
+<script>
+var tools = [];
+var session = null;
+var nextId = 1;
+var $ = function (id) { return document.getElementById(id); };
+
+function log(label, value) {
+  var text = typeof value === 'string' ? value : JSON.stringify(value, null, 2);
+  $('log').textContent = '[' + new Date().toISOString() + '] ' + label + '\n' + text + '\n\n' + $('log').textContent;
+}
+
+async function rpc(method, params) {
+  var body = { jsonrpc: '2.0', id: nextId++, method: method };
+  if (params !== undefined) body.params = params;
+  var headers = { 'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream' };
+  if (session) headers['Mcp-Session-Id'] = session;
+  log('-> ' + method, body);
+  try {
+    var res = await fetch($('url').value, { method: 'POST', headers: headers, body: JSON.stringify(body) });
+    var sid = res.headers.get('Mcp-Session-Id');
+    if (sid) session = sid;
+    var text = await res.text();
+    var payload = text;
+    if ((res.headers.get('Content-Type') || '').indexOf('text/event-stream') === 0) {
+      payload = text.split('\n').filter(function (l) { return l.indexOf('data:') === 0; }).map(function (l) { return l.slice(5).trim(); }).pop() || text;
+    }
+    var json = null;
+    try { json = JSON.parse(payload); } catch (e) { /* leave raw */ }
+    log('<- ' + res.status + ' ' + method, json || payload);
+    return json;
+  } catch (e) {
+    log('!! ' + method, String(e));
+    return null;
+  }
+}
+
+function showTool() {
+  var t = tools.filter(function (x) { return x.name === $('tool').value; })[0];
+  $('desc').textContent = t ? (t.description || '') : '';
+  $('schema').textContent = t ? JSON.stringify(t.inputSchema, null, 2) : '';
+}
+
+$('init').onclick = async function () {
+  var r = await rpc('initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'shithead', version: '0' } });
+  if (r && r.result) await fetch($('url').value, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) }).catch(function () {});
+};
+
+$('list').onclick = async function () {
+  var r = await rpc('tools/list');
+  tools = (r && r.result && r.result.tools) || [];
+  $('tool').innerHTML = '';
+  tools.forEach(function (t) {
+    var o = document.createElement('option');
+    o.textContent = t.name;
+    $('tool').appendChild(o);
+  });
+  showTool();
+};
+
+$('tool').onchange = showTool;
+
+$('call').onclick = function () {
+  var args;
+  try { args = JSON.parse($('args').value || '{}'); } catch (e) { log('!! arguments are not valid JSON', String(e)); return; }
+  rpc('tools/call', { name: $('tool').value, arguments: args });
+};
+
+$('send').onclick = async function () {
+  var route = $('route').value;
+  log('-> POST ' + route, $('wire').value);
+  try {
+    var res = await fetch(route, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: $('wire').value });
+    log('<- ' + res.status + ' ' + route, await res.text());
+  } catch (e) {
+    log('!! ' + route, String(e));
+  }
+};
+
+$('clear').onclick = function () { $('log').textContent = ''; };
+</script>
+</body>
+</html>
