@@ -1,4 +1,5 @@
 # skeleton/cpp/build.ps1 - Build & test C++20 SHIT codec + 7 skeletons (7-bit ASCII)
+# Copyright (c) 2026 r21d. Licensed under the Apache License, Version 2.0.
 param([switch]$Clean)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
