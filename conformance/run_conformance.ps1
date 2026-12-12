@@ -261,7 +261,7 @@ for (const md of V.mutable_shebang.directives) {
   }
 }
 for (const ex of V.mutable_shebang.extract) {
-  assert.equal(sc.extractSheet(ex.raw), ex.expected, `extract mismatch: ${ex.id}`);
+  assert.equal(sc.extractSheet(ex.raw), ex.expected, 'extract mismatch: ' + ex.id);
 }
 console.log('  TypeScript: PASS');
 "@
