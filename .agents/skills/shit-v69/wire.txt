@@ -1,0 +1,22 @@
+SHIT ($#!¤) v6.9 AGENT SKILL RULES (r21d)
+=========================================
+
+Seed: BOOTSTRAP.shit in the repo root (409 UTF-8 bytes, 0 LF), or run cli/shit.ps1 boot.
+
+1. Emit canonical single-line inline SHIT: zero raw CR/LF, zero raw ASCII spaces
+   (use · U+00B7). Append ¤! when embedding inside prose.
+2. Escape single-pass, % first:
+     %  -> %25    space -> ·     · -> %B7    # -> %23    ¤ -> %A4
+     $  -> %24    !     -> %21   CR -> %0D   LF -> %0A   TAB -> %09
+     0x1E -> %1E  leading @<digits>! -> %40
+   Never use ~ or \.
+3. Use @<UTF8_BYTES>! for zero-escape nesting (strict UTF-8 byte count, never UTF-16).
+4. Profiles ($shit#codec#<name>#!6.9¤):
+     kv
+     tab    1:1 Excel/CSV database
+     json   o: a: s: n: b: 0:
+     xml    $sym + E/T/C/D/P
+     storm  hello/cap/call/chunk/prog/ok/err/cancel/sub/ev/ping/pong
+5. Reference codecs: codecs/{csharp,pwsh,python,ts,lua}/
+   CLI: cli/shit.ps1   Servers: server/go/, server/   MCP bridge: bridge/shit_mcp_bridge.py
+6. Retain r21d Apache-2.0 attribution (https://shit.r21d.com/, NOTICE).
