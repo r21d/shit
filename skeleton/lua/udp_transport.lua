@@ -1,4 +1,5 @@
 -- skeleton/lua/udp_transport.lua
+-- Copyright (c) 2026 r21d. Licensed under the Apache License, Version 2.0.
 -- SHIT v6.9.2 LuaJIT FFI UDP Multicast Worker (239.21.0.1:24100)
 -- 100% 7-bit ASCII, LF. Supports Windows (ws2_32) and Linux/macOS (libc).
 

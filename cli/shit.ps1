@@ -750,13 +750,81 @@ function ConvertTo-FrameWire {
 
 Import-Module (Get-ShitModulePath) -Force
 
+# shit mode: an opt-in PSReadLine hook, written to the user's profile by "shit mode on".
+# A line starting with $shit# or $#! then runs on Enter. SHIT_PROFILE overrides the profile path.
+function Invoke-ShitModeSwitch {
+    param([string]$Action)
+    $path = if ($env:SHIT_PROFILE) { $env:SHIT_PROFILE } else { [string]$PROFILE.CurrentUserAllHosts }
+    if (-not $path) { throw 'no profile path in this host' }
+    $begin = '# >>> shit mode >>>'
+    $end = '# <<< shit mode <<<'
+    $text = ''
+    $enc = [System.Text.Encoding]::GetEncoding(28591)
+    if (Test-Path -LiteralPath $path) {
+        # A BOM wins over Latin-1, which round-trips every other byte unchanged.
+        $reader = New-Object System.IO.StreamReader -ArgumentList $path, $enc, $true
+        try { $text = $reader.ReadToEnd(); $enc = $reader.CurrentEncoding } finally { $reader.Dispose() }
+    }
+    $pattern = '(?ms)(\r?\n)?^' + [regex]::Escape($begin) + '.*?^' + [regex]::Escape($end) + '[^\r\n]*(\r?\n)?'
+    $installed = [regex]::IsMatch($text, $pattern)
+    $state = if ($installed) { 'on' } else { 'off' }
+
+    if ($Action -eq 'on' -or $Action -eq 'off') {
+        $new = [regex]::Replace($text, $pattern, '')
+        if ($Action -eq 'on') {
+            $call = if (Get-Command -Name shit -CommandType ExternalScript, Application -ErrorAction SilentlyContinue) { 'shit' }
+                    else { "& '" + $PSCommandPath.Replace("'", "''") + "'" }
+            $block = @'
+# >>> shit mode >>>
+# Added by "shit mode on"; remove with "shit mode off".
+# A line starting with $shit# or $#! runs on Enter. Frames run HERE, with this shell's rights.
+# With SHIT_URL set, codec#storm frames are sent to that server instead.
+function global:shitsend([string]$Frame) {
+    Invoke-RestMethod -Uri $env:SHIT_URL -Method Post -ContentType 'text/plain; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($Frame))
+}
+if (Get-Command Set-PSReadLineKeyHandler -ErrorAction SilentlyContinue) {
+    Set-PSReadLineKeyHandler -Key Enter -BriefDescription ShitMode -ScriptBlock {
+        $line = $null; $cursor = 0
+        [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$line, [ref]$cursor)
+        if ($line -match '^\s*\$(shit#|#!)') {
+            $frame = ($line -replace '[\r\n]', '').Trim()
+            $verb = if ($env:SHIT_URL -and $frame -match '#codec#storm#') { 'shitsend' }
+                    elseif ($frame -match '#codec#json#' -and $frame -match '#script#') { '{CALL} run' }
+                    else { '{CALL} eat' }
+            $quoted = [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($frame)
+            [Microsoft.PowerShell.PSConsoleReadLine]::Replace(0, $line.Length, "$verb '$quoted'")
+        }
+        [Microsoft.PowerShell.PSConsoleReadLine]::AcceptLine()
+    }
+}
+# <<< shit mode <<<
+'@
+            $nl = if ($text.Contains("`r`n") -or (-not $text -and $env:OS -eq 'Windows_NT')) { "`r`n" } else { "`n" }
+            $block = ($block -replace "`r", '').Replace('{CALL}', $call.Replace("'", "''")).Replace("`n", $nl)
+            if ($new -and -not $new.EndsWith("`n")) { $new += $nl }
+            if ($new) { $new += $nl }
+            $new += $block + $nl
+        }
+        if ($new -cne $text) {
+            $dir = Split-Path -Parent $path
+            if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+            [System.IO.File]::WriteAllText($path, $new, $enc)
+        }
+        $state = $Action
+    } elseif ($Action -ne 'status') {
+        Write-ShitErr -Code 'usage' -Message 'mode on|off|status'
+        exit 2
+    }
+    Write-Canonical (ConvertTo-ShitRow -Cells @('mode', $state, $path))
+}
+
 $script:ExpectPipe = $MyInvocation.ExpectingInput
 $rawFirst = if ($args.Count -gt 0) { [string]$args[0] } else { '' }
 $cmd = $rawFirst.ToLowerInvariant()
 $rest = @()
 if ($args.Count -gt 1) { $rest = @($args[1..($args.Count - 1)]) }
 
-$knownCmds = @('clip', 'batch', '-', 'eat', 'sheet', 'spool', 'mcast', 'swarm', 'boot', 'enc', 'dec', 'json', 'unjson', 'xml', 'unxml', 'tab', 'csv', 'lua', 'call', 'udp', 'ps2tab', 'run', 'sanitize', 'check')
+$knownCmds = @('clip', 'batch', '-', 'eat', 'sheet', 'spool', 'mcast', 'swarm', 'boot', 'enc', 'dec', 'json', 'unjson', 'xml', 'unxml', 'tab', 'csv', 'lua', 'call', 'udp', 'ps2tab', 'run', 'sanitize', 'check', 'mode')
 
 try {
     # Auto-detect inline SHIT wire from unquoted paste or piped stdin
@@ -774,6 +842,7 @@ try {
     }
 
     switch ($cmd) {
+        'mode' { Invoke-ShitModeSwitch -Action $(if ($rest.Count -gt 0) { ([string]$rest[0]).ToLowerInvariant() } else { 'status' }) }
         'clip' {
             $clipText = Resolve-InlineWireInput -Rest $rest -FallbackClipboard
             Invoke-ShitBatch -Wire $clipText -ToClipboard -GuardResultFrame
@@ -965,7 +1034,7 @@ try {
             Write-Canonical (ConvertTo-ShitRow -Cells @('status', 'ok', 'rows', [string]$res.Rows.Count, 'directives', [string]$res.Directives.Count, 'rawlf', [string]$lf))
         }
         default {
-            Write-Canonical (ConvertTo-ShitRow -Cells @('err', 'usage', 'eat sheet spool enc dec json unjson xml unxml tab csv run lua call udp mcast swarm batch clip ps2tab sanitize boot check'))
+            Write-Canonical (ConvertTo-ShitRow -Cells @('err', 'usage', 'eat sheet spool enc dec json unjson xml unxml tab csv run lua call udp mcast swarm batch clip mode ps2tab sanitize boot check'))
             exit 2
         }
     }
