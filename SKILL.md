@@ -154,8 +154,8 @@ REFERENCE CODECS, CLI AND CONFORMANCE GATE
      lua tests/test_lua_roundtrip.lua
 
 
-DEV QUICKSTART: MCP, SHITSTORM, SHITHEAD AND LOOKING GLASS
-----------------------------------------------------------
+DEV QUICKSTART: MCP, SHITSTORM AND SHITHEAD
+-------------------------------------------
 
 1. Start the SHITSTORM Work-Order Ledger Server (Node 24+, zero dependencies):
    - Launch server (default port 8748, SQLite DB ledger.db beside server):
@@ -191,26 +191,17 @@ DEV QUICKSTART: MCP, SHITSTORM, SHITHEAD AND LOOKING GLASS
      python bridge/shit_mcp_bridge.py --expose-mcp --cmd "go run ./server/go -root ."
    - Mode B1 (wrap a stdio MCP server behind SHITSTORM):
      python bridge/shit_mcp_bridge.py --wrap-mcp --cmd "<mcp-server-command>"
-   - Mode B2 (wrap an HTTP MCP endpoint such as Looking Glass behind SHITSTORM):
-     python bridge/shit_mcp_bridge.py --wrap-mcp --url http://127.0.0.1:3472/mcp
+   - Mode B2 (wrap an HTTP MCP endpoint behind SHITSTORM):
+     python bridge/shit_mcp_bridge.py --wrap-mcp --url http://127.0.0.1:<port>/mcp
 
 4. Stage and Run the shithead Browser Console (shithead/):
+   - shithead/ is public and part of this repo: when asked to change the console, edit shithead/ here directly.
    - Print a URL fragment to append to any hosted shithead/index.html:
      node shithead/stage.mjs mcp=/mcp route=/shit
    - Generate a standalone HTML file with endpoint presets baked in:
      node shithead/stage.mjs out=head.html mcp=/mcp route=/shit
    - Windows Git Bash note: prefix with MSYS_NO_PATHCONV=1 so leading / paths are not rewritten to Windows paths.
    - Console routes supported in shithead/index.html: /mcp (initialize, tools/list, tools/call), /shit (raw SHIT wire), /api/ax/validate, /api/ax/sanitize, /api/ax/dispatch. Automatically detects /shit-only servers and disables MCP buttons when /mcp is absent.
-
-5. Private Looking Glass Runtime Integration (Local Fleet and Ledger):
-   - Start Looking Glass backend:
-     cd looking-glass/app && npm start
-   - Endpoints:
-     http://127.0.0.1:3472/mcp   MCP Streamable HTTP (25+ tools)
-     http://127.0.0.1:3472/shit  Native SHITSTORM HTTP endpoint
-     ws://127.0.0.1:24102        Live SHIT radio WebSocket (one frame per message)
-   - Ledger tools: wo_list, wo_graph, wo_create (supports project=), wo_claim, wo_update, registry_list, project_set, pin_set.
-
 
 OPERATIONAL AND SECURITY GUARDRAILS
 -------------------------------------
@@ -223,4 +214,4 @@ OPERATIONAL AND SECURITY GUARDRAILS
 2. Loopback, Secrets and Repo Boundaries:
    - Development servers bind loopback only (127.0.0.1 / localhost / [::1]) and enforce Host and Origin allowlists.
    - Never put API keys, Bearer tokens, or passwords in work orders, context pins, staged shithead URLs, or public commits.
-   - Retain r21d Apache-2.0 attribution (NOTICE) in all derivative tools, skills, and servers, and keep private runtime repos (Looking Glass, shitshow, theJacket) strictly separate from public r21d/shit commits.
+   - Retain r21d Apache-2.0 attribution (NOTICE) in all derivative tools, skills, and servers, and keep private runtimes and their files out of public r21d/shit commits; never name or describe them here.
