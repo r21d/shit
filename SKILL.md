@@ -128,7 +128,7 @@ REFERENCE CODECS, CLI AND CONFORMANCE GATE
    - Python 3: codecs/python/shit_codec.py
    - TypeScript / Node 24+: codecs/ts/shitCodec.ts
    - Lua 5.1-5.4 / LuaJIT: codecs/lua/shit_codec.lua
-   - C# (.NET 8 / NativeAOT): codecs/csharp/ShitFrameCodec.cs (R21D.Shit.csproj)
+   - C-Sharp (.NET 8 / NativeAOT): codecs/csharp/ShitFrameCodec.cs (R21D.Shit.csproj)
    - C++: codecs/cpp/
    - Minimal skeletons (7-file layout per language): skeleton/{cpp,csharp,lua,pwsh,python,ts}/
 
@@ -143,7 +143,7 @@ REFERENCE CODECS, CLI AND CONFORMANCE GATE
    - Supported CLI verbs: enc, dec, json, unjson, xml, unxml, tab, csv, sanitize, boot, ver (supports @repo and @home path anchors).
 
 3. Cross-Language Conformance and Tests:
-   - Full 6-language conformance gate (PowerShell, Python, TS, C#, C++, Lua):
+   - Full 6-language conformance gate (PowerShell, Python, TS, C-Sharp, C++, Lua):
      pwsh -NoProfile -File conformance/run_conformance.ps1
    - Vectors: conformance/vectors.json and conformance/storm_vectors.json
    - Additional test suites:
@@ -177,13 +177,13 @@ DEV QUICKSTART: MCP, SHITSTORM, SHITHEAD AND LOOKING GLASS
      $c = [char]0x23; $r = [char]0xA4
      Invoke-RestMethod -Uri http://127.0.0.1:8748/shit -Method Post -ContentType 'text/plain; charset=utf-8' -Body "call${c}r1${c}wo_list${r}"
 
-2. Start Spoolable Reference SHITSTORM Servers (Go and C#):
+2. Start Spoolable Reference SHITSTORM Servers (Go and C-Sharp):
    - Go server (stdio mode):
      go run ./server/go -root .
    - Go server (TCP mode):
      go run ./server/go -listen 127.0.0.1:24101 -root .
    - Built-in sandboxed tools: fs.read, fs.list, tab.query, echo.
-   - C# NativeAOT-ready server (server/ShitServer.cs + server/ShitUdp.cs):
+   - C-Sharp NativeAOT-ready server (server/ShitServer.cs + server/ShitUdp.cs):
      dotnet run --project server/ShitServer.csproj
 
 3. Start the Bidirectional MCP <-> SHITSTORM Bridge (bridge/shit_mcp_bridge.py):
