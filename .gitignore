@@ -13,9 +13,13 @@ Thumbs.db
 .studio/
 .playwright-cli/
 .aistudio/
+.ax_state/
 public/assets/aistudio/
 metadata.json
 package.json
 package-lock.json
 bun.lock
 vite.config.js
+
+# SHITSTORM example ledger
+examples/shitstorm/*.db
