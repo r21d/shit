@@ -33,8 +33,17 @@ Environment:
     AX_OPEN              unset       1 = open the browser on start
     AX_SOVEREIGN_PUBKEY  unset       hex Ed25519 key; vetoes must then be signed
 
-There is no authentication and agents can open shells. Set HOST=0.0.0.0
-only on a network you trust.
+    AX_AUTH_TOKEN        unset       shared secret, 16+ chars; required for any
+                                     HOST other than loopback
+    AX_ALLOWED_HOSTS     unset       extra Host names to accept, comma separated
+
+Anyone who can reach the server can arm the gate and open shells, so the
+server guards itself: it refuses requests whose Host is not loopback and
+requests or WebSocket upgrades carrying a foreign Origin (a web page in your
+browser cannot drive it), and it will not start on a non-loopback HOST without
+AX_AUTH_TOKEN. With a token, send Authorization: Bearer <token> (or ?token=)
+to /api/ax/*, /mcp and the radio; the browser console cannot send it, so use
+the console over loopback or an SSH tunnel.
 
 State lives in .ax_state/ (git-ignored): radio spool, notes, proto chains,
 LuaJIT driver. Delete the folder to reset.

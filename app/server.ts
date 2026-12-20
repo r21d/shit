@@ -7,6 +7,7 @@ import { spawn } from 'node:child_process';
 import { WebSocketServer, WebSocket } from 'ws';
 import { AIMCP_CONTRACTS, type CapabilityId } from './src/app/o/aimcp.contracts';
 import { createMcpHandlers, type McpTool } from './mcp';
+import { createGuard } from './security';
 import { CapabilityHost, CAPABILITY_VERBS, SERVER_BACKED_CAPABILITIES } from './capabilities';
 import { AgentScopeRegistry, KNOWN_P_DOMAINS } from './src/app/o/agent-scope';
 import { HeadlessTableRouter } from './src/app/o/headless-table-router';
@@ -195,7 +196,24 @@ async function startServer(): Promise<void> {
     sovereignPubKeyHex: process.env.AX_SOVEREIGN_PUBKEY,
   });
 
-  const radio = new WebSocketServer({ host: HOST, port: RADIO_PORT });
+  const guard = createGuard({
+    bindHost: HOST,
+    port: PORT,
+    radioPort: RADIO_PORT,
+    token: process.env.AX_AUTH_TOKEN,
+    extraHosts: (process.env.AX_ALLOWED_HOSTS ?? '').split(',').map((h) => h.trim()).filter(Boolean),
+  });
+  guard.assertSafeStart();
+
+  // verifyClient runs before the upgrade completes, so a hostile web page cannot reach the radio.
+  const radio = new WebSocketServer({
+    host: HOST,
+    port: RADIO_PORT,
+    verifyClient: (info, done) => {
+      const status = guard.radio(info.req);
+      status === 0 ? done(true) : done(false, status, 'Forbidden');
+    },
+  });
   radio.on('error', (err) => console.error(`ENDO/EXO radio unavailable on ws://${HOST}:${RADIO_PORT}: ${err.message}`));
   radio.on('connection', (ws, req) => {
     const origin = `radio:${req.socket.remotePort ?? 'peer'}`;
@@ -219,6 +237,7 @@ async function startServer(): Promise<void> {
     ws.on('close', () => radioClients.delete(ws));
   });
 
+  app.use(guard.http);
   app.use(express.json({ limit: '1mb' }));
   app.use(express.text({ type: ['text/plain', 'application/vnd.r21d.shit'], limit: '1mb' }));
 
@@ -439,7 +458,6 @@ async function startServer(): Promise<void> {
 
     res.json({
       filePath: SPOOL_REL_PATH,
-      absolutePath: SPOOL_FILE_PATH,
       bytes: utf8ByteLength(wire),
       sha256: sha256Hex(wire),
       activeTable: headlessTableRouter.getActiveTableName(),
