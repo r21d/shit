@@ -1,0 +1,215 @@
+SHIT v6.9 NORMATIVE SPEC.TXT PATCH & CONFORMANCE VECTORS
+Document:   SHIT-v6.9-patch.txt
+Branch:     SHIT-SPEC-6.9 (r21d/shit, https://shit.r21d.com/)
+Date:       2026-12-20
+License:    Apache-2.0 -- Copyright (c) 2026 r21d
+            Licensed under the Apache License, Version 2.0
+            (retain NOTICE and TRADEMARKS.txt)
+Encoding:   UTF-8 (RFC 3629), no BOM
+Scope:      Resolves the 8 SHIT v6.9 codec-divergence findings, locks
+            native-first wire invariants, defines conformance vectors V1-V8,
+            and lists required shit.r21d.com site-alignment fixes.
+
+STATUS: PROPOSED PATCH. Not yet applied to SPEC.txt or any codec. The repo
+BOOTSTRAP.shit still uses the %A4/%B7 shortcuts that section 8 drops.
+
+================================================================================
+1. LOCKED ARCHITECTURAL INVARIANTS (2026-12-20)
+================================================================================
+
+- Native-First (Replacing JSON): SHIT is the primary native wire format. JSON
+  is a legacy adapter only. Drop JSON lexeme preservation.
+- Default Tree Semantics (raw): leading '#' bytes encode 0-indexed tree depth
+  directly under the default 'raw' codec; no 'json' or 'tree' declaration needed.
+- Hex (Base16) payloads: canonical binary-to-text encoding. 0-9a-f and 0-9A-F
+  decode identically and fold to lowercase before $shit#chk hashing.
+- 16-Byte Chunking (5*3+1 Hexwrap): canonical chunk = 16 bytes = exactly 32
+  lowercase hex characters.
+- Visible Row Delimiter (U+00A4): sole logical row delimiter. Binary alias
+  <RS> (0x1E) remains supported for compact transport.
+- Visible Space (U+00B7): used between words on the canonical wire; zero raw
+  0x20, 0x09, 0x0D, 0x0A.
+- Self-Describing 409-Byte Bootstrap (BOOTSTRAP.shit): 409 UTF-8 bytes, 0 LF.
+  Document $shit#delim#* and $shit#rule#* in Table 6.1 so it is conformant.
+
+Canonical BOOTSTRAP.shit Seed (409 UTF-8 bytes, 0 LF):
+$shit#ver#!6.9¤$shit#name#!Shorthand·Implicative·Text¤$shit#boot#!1¤$shit#delim#row#!%A4¤$shit#delim#alias#!0x1E¤$shit#delim#spc#!%B7¤$shit#delim#nest#!@BYTES%21¤$shit#delim#close#!%A4%21¤$shit#rule#nl#!inert¤$shit#rule#inline#!preferred¤$shit#rule#depth#!leading·%23¤$shit#rule#esc#!%25,%23,%A4,%24,%21,%B7,%0A,%0D,%09,%1E,%40¤$shit#ai#!no·fences#no·prose#reply·inline·shit·only#ack=ok¤!
+
+Transition note: when migrating BOOTSTRAP.shit to drop the 1-byte %A4/%B7
+shortcuts under section 8, replace each %A4 with %C2%A4 and each %B7 with
+%C2%B7, and update the published bootstrap byte length accordingly.
+
+================================================================================
+2. NORMATIVE PATCH RULES FOR SPEC.txt
+================================================================================
+
+SECTION 4 - Wire Encoding, Canonical Form & Byte Counting
+- Canonical inline wire is UTF-8, no BOM, zero raw LF/CR. Physical CR/LF are
+  inert and MUST be stripped before framing, hashing and length measurement.
+- N in $shit#wire#bytes#!<N>¤ counts the exact canonical UTF-8 bytes of the
+  body right after the directive's ¤ (including the body's final ¤ or 0x1E),
+  after CR/LF stripping.
+- Any rewrite between 0x1E (1 byte) and ¤ (2 bytes) changes length and MUST
+  recompute every covering N.
+- Hex payloads are case-insensitive on decode and MUST fold to lowercase before
+  $shit#chk hashing. Hexwrap stride is 16 bytes (32 hex chars).
+
+SECTION 5 - Normative ABNF Grammar
+- Under default codec 'raw', greedy leading '#' at the start of a data row
+  encodes tree depth (section 9).
+- Add 'addr-span' as a valid 'cell' alternative:
+
+  stream       = *( directive / data-row ) [ close-mark ]
+  directive    = "$" ident *( "#" ident ) "#!" cell *( "#" cell ) row-sep
+  data-row     = depth-prefix cell *( "#" cell ) row-sep / row-sep
+  depth-prefix = *("#")
+  cell         = opaque-nest / addr-span / cell-data
+  addr-span    = "$!" segment *( "#" segment ) ( "#!" / "##!" / row-sep-implicit )
+  opaque-nest  = "@" 1*DIGIT "!" *OCTET
+  cell-data    = *( safe-char / vis-space / pct-esc )
+  ident        = 1*( ALPHA / DIGIT / "_" / "-" / "." / "/" )
+  row-sep      = %xC2.A4 / %x1E
+  close-mark   = "!"
+  vis-space    = %xC2.B7
+  pct-esc      = "%" 2HEXDIG
+
+- Directives are strictly depth 0 rows beginning "$" + ident, excluding "$!".
+- After "#!" closes an addr-span leaf, the next byte MUST be a column
+  separator, row separator, or the start of the next cell with no extra "#".
+  "##!" closes a directory/container. Implicit row end closes an open
+  addr-span as a leaf.
+- Raw '$' MUST NOT appear inside cell-data; valid only at byte 0 of a directive
+  row or as the leading byte of an addr-span.
+- "¤!" is forbidden outside opaque @<N>! spans.
+
+SECTION 6 & Table 6.1 - Reserved Directives, Bootstrap, Hex
+- Add $shit#delim#{row,alias,spc,nest,close} and $shit#rule#{nl,inline,depth,esc}
+  to Table 6.1. Keep $shit#ver, $shit#name, $shit#boot, $shit#ai registered.
+- $shit#chk#<algo>#!<hex>¤: upper and lower hex resolve identically; fold to
+  lowercase before computing or comparing digests.
+- 16-byte (5*3+1) hexwrap = 32 hex chars per chunk.
+- Omitting $shit#codec#<name>#!6.9¤ selects 'raw' (tree depth active).
+
+SECTION 7 - Framing Modes & Opaque Span Boundary Rules
+- 7.2 Mode B Hard-Close: "¤!" (or 0x1E 0x21) closes an embedded stream.
+  Scanners and sanitizers MUST skip @<N>! spans completely before scanning
+  for "¤!".
+- 7.3 Mode C Strict Length-Framing: exact byte count after CR/LF stripping;
+  0x1E <-> ¤ rewrites MUST recompute N for the outer frame and enclosing spans.
+- Decoders MUST check N against the allocation limit (default 16 MiB) before
+  allocating.
+
+SECTION 8 - Single-Pass Percent-Escaping & Pure UTF-8 Escapes
+- Drop the 1-byte shortcuts %A4 and %B7 (they conflict with UTF-8 decoding,
+  e.g. a-umlaut = %C3%A4).
+- Structural ¤ and · stay raw as delimiters/space. Literal data uses
+  ¤ -> %C2%A4 and · -> %C2%B7.
+- %24 is required for literal '$' in all cell data; strict mode MUST reject
+  unescaped '$' inside cell-data.
+- Canonical mapping ('%' first; never '~' or '\'):
+  %->%25  space->·  ·->%C2%B7  #->%23  ¤->%C2%A4  $->%24  !->%21
+  CR/LF/TAB->%0D/%0A/%09  0x1E->%1E  leading ^@[0-9]+!->%40 (other '@' verbatim)
+  other C0 (0x00-0x1F,0x7F)->%XX
+- Decode strictly single-pass left to right.
+
+SECTION 9 - Tree Depth Stack
+- Under 'raw', leading '#' = 0-indexed depth d (max +1 jump per row; any
+  decrease allowed).
+- Remove the orphaned 'tree' codec name, or register 'tree' in Table 6.1 as an
+  alias for 'raw'.
+- Flat profiles ('tab', 'kv') MUST NOT interpret leading '#' as depth.
+
+SECTION 10 - Opaque Nesting
+- @<N>! recognized only at cell byte 0; carries exactly N valid UTF-8 bytes
+  with zero LF and zero CR.
+- Strip inert CR/LF before counting. Any 0x1E <-> ¤ rewrite inside the payload
+  MUST recompute N bottom-up.
+- Every nested payload starts cold in 'raw' and inherits no codec or directive
+  state. Non-raw semantics require an explicit $shit#codec#<name>#!6.9¤ or
+  type prefixes.
+
+SECTION 11 - Canonical Re-Encoding & Transport Integrity
+- 0x1E <-> ¤ canonicalizers MUST recompute every covering wire#bytes and @<N>!.
+- Strict mode rejects counts that do not match the CR/LF-stripped bytes.
+- Hex checksums and hexwrap chunks fold to lowercase before hashing.
+
+SECTION 12.3 - Native Numbers & Unicode Scalars
+- Drop JSON lexeme preservation. n: emits the shortest round-trip number
+  (1.0 -> 1; 1E6 -> 1000000).
+- Reject lone UTF-16 surrogates (U+D800-U+DFFF) on encode and decode.
+
+SECTION 12.5 - Nested Context Isolation (storm, json, xml)
+- @<N>! payloads in storm verbs (chunk, ok, ev), json fields or xml nodes do
+  NOT inherit the outer profile; they start cold in 'raw' unless they declare
+  $shit#codec#<name>#!6.9¤ or use explicit value prefixes.
+
+SECTION 12.6 - Inline Address / Pointer Spans
+- Align prose with the section 5 'addr-span' rule: "$!" enters address mode;
+  '#' separates segments; "#!" closes a leaf/file; "##!" closes a
+  directory/container; a leading '#' marks POSIX root '/'; row end closes an
+  open span as a leaf; "$!" is excluded from directive dispatch.
+
+SECTION 13 - Security Limits & Boundary Sanitizer
+- Scanners MUST parse @<N>! strictly and advance exactly N bytes so inner "¤!"
+  cannot terminate outer framing. Enforce the "¤!" prohibition outside opaque
+  spans in strict mode.
+- Reject unescaped raw '$' in cell-data, lone surrogates, invalid UTF-8,
+  unescaped C0 controls (except 0x0A, 0x0D, 0x1E), depth jumps > +1, nesting
+  > 128, and declared sizes > 16 MiB before allocation.
+- Sanitized mode MUST report that repair occurred and emit the SHA-256 of the
+  original raw bytes.
+
+================================================================================
+3. CONFORMANCE TEST VECTORS (V1-V8)
+================================================================================
+
+V1 raw tree depth (sec 5, 9)
+  Input:    #a#b¤
+  Expected: depth=1, cells=["a","b"]
+
+V2 address spans vs directives (sec 5, 12.6)
+  2a: $!#etc#nginx#nginx.conf#!ro¤  -> depth 0, cells=[addr("/etc/nginx/nginx.conf",leaf),"ro"]; NOT a directive
+  2b: cp#$!#tmp#a#!#x¤              -> cells=["cp", addr("/tmp/a",leaf), "x"]
+  2c: ping#$!10.0.0.5:8080#health¤  -> cells=["ping", addr("10.0.0.5:8080/health",leaf)]
+
+V3 pure multi-byte percent escapes (sec 8)
+  Input:    k#%C3%A4#%C2%B7#%C2%A4¤
+  Expected: cells=["k","a-umlaut","·","¤"]
+
+V4 raw '$' in strict mode (sec 5, 8)
+  4a: price#5$¤   -> REJECT in strict mode
+  4b: price#5%24¤ -> cells=["price","5$"]
+
+V5 byte length, <RS> canonicalization, inert CR/LF (sec 4, 7.3, 10, 11)
+  5a: $shit#wire#bytes#!12¤k1#v1<RS>k2#v2<RS>  -> VALID (12 bytes). Canonicalizing
+      <RS> to ¤ gives "k1#v1¤k2#v2¤" (14 bytes) and MUST rewrite the header to !14¤.
+  5b: k#@3!a<LF>bc¤ -> strip inert LF -> cells=["k","abc"]
+
+V6 inner "¤!" inside opaque span (sec 5, 7.2, 10, 13)
+  Input:    env#@23!$shit#ver#!6.9¤ok#1¤!#done¤!
+  Expected: cells=["env", opaque(23B "$shit#ver#!6.9¤ok#1¤!"), "done"]; MUST NOT
+            truncate at the inner "¤!"
+
+V7 nested context cold start under outer storm (sec 6.1, 10, 12.5)
+  Input:    storm payload wrapping @37! containing o:¤#path#s:src/main.cs¤#line#n:42¤
+  Expected: inner payload starts cold in 'raw'; to read as json it MUST prepend
+            $shit#codec#json#!6.9¤
+
+V8 native numbers & single-case hex (sec 6, 11, 12.3)
+  8a: n:1.0 and n:1E6 normalize to n:1 and n:1000000
+  8b: 0x0A1B and 0x0a1b decode identically and fold to "0a1b" before $shit#chk
+      hashing (16-byte hexwrap chunk = 32 lowercase hex chars)
+
+================================================================================
+4. SITE-ALIGNMENT CHECKLIST (shit.r21d.com)
+================================================================================
+
+[ ] Fix grammar example byte count: @12! -> @7!.
+[ ] Serve .shit with Content-Type: text/plain; charset=utf-8.
+[ ] Restore the truncated C++ Rosetta snippet so it compiles.
+[ ] Align persona and llms-full prompts with section 8 (%C2%A4/%C2%B7, %24 for
+    '$', lowercase hex folding, raw ¤ and · as delimiters).
+[ ] Version policy: wire protocol "6.9" vs editorial patch tags ("6.9.2"), so
+    validators do not reject valid 6.9 headers.
+[ ] Align Apache-2.0 wording across site, SPEC.txt, BOOTSTRAP.shit header,
+    NOTICE and TRADEMARKS.txt.
